@@ -657,6 +657,71 @@ body {
     min-height: 1em;
 }
 
+/* ---------- indices ---------- */
+
+.nz-overall {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: 22px;
+}
+
+.nz-overallnum {
+    font-size: 40px;
+    font-weight: 600;
+    line-height: 1;
+    min-width: 64px;
+    text-align: center;
+}
+
+.nz-overalltext .nz-h2 {
+    margin: 0 0 4px;
+}
+
+.nz-overalltext .nz-note {
+    margin: 0;
+}
+
+.nz-row {
+    align-items: center;
+}
+
+.nz-label {
+    display: flex;
+    flex-direction: column;
+}
+
+.nz-driver {
+    font-size: 12px;
+    color: var(--nz-muted);
+    font-weight: 400;
+}
+
+.nz-score {
+    font-size: 19px;
+    font-weight: 600;
+    min-width: 34px;
+    text-align: left;
+}
+
+.nz-bandtag {
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+
+.nz-band-excellent { color: #2f6b3f; }
+.nz-band-good { color: #4a7a3a; }
+.nz-band-fair { color: #8a6a22; }
+.nz-band-care { color: #a8452f; }
+
+.nz-bandtag.nz-band-excellent { background: #e9f3e6; }
+.nz-bandtag.nz-band-good { background: #f0f4e6; }
+.nz-bandtag.nz-band-fair { background: #f8f0dc; }
+.nz-bandtag.nz-band-care { background: #f9e8e2; }
+
 </style>
 </head>
 <body>
@@ -674,8 +739,8 @@ body {
        as well; the local copy is always written first, so a failed upload never
        loses a record. */
     var SYNC = {
-        supabaseUrl: '',
-        supabaseAnonKey: '',
+        supabaseUrl: 'https://iowmhytbpwgxtdnwmroi.supabase.co',
+        supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imlvd21oeXRicHdneHRkbndtcm9pIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgyNDMxNTMsImV4cCI6MjExMzgxOTE1M30.qijfkHeVR_bqiC-k8kgZtV6FKnGCQFdHFbNCLGnnVsk',
         table: 'scans',
         bucket: 'scans'
     };
@@ -724,6 +789,7 @@ body {
         camState: 'idle',
         recordId: '',
         work: null,
+        scores: null,
         pts: null,
         frameW: 0,
         frameH: 0,
@@ -1267,6 +1333,315 @@ body {
     }
 
 
+    /* ---------- cosmetic indices from the captured pixels ----------
+       Every measure here is taken from the photograph itself and every score is
+       calibrated against the same face in the same frame: redness is a* of the
+       region MINUS a* of the whole face (a relative measure, never an absolute
+       one, so a darker skin tone is not read as inflamed), texture, shine and
+       evenness are ratios against the face mean. Nothing is random, nothing is
+       modelled from a database of other people. */
+
+    var METRICS_VERSION = 1;
+
+    var METRIC_WEIGHTS = {
+        redness: 0.25,
+        texture: 0.25,
+        spots: 0.25,
+        shine: 0.15,
+        evenness: 0.10
+    };
+
+    var BANDS = [
+        { min: 80, key: 'excellent', label: 'ممتاز' },
+        { min: 65, key: 'good', label: 'جيد' },
+        { min: 45, key: 'fair', label: 'مقبول' },
+        { min: -1, key: 'care', label: 'محتاج عناية' }
+    ];
+
+    var METRIC_LABELS = {
+        redness: 'احمرار نسبي',
+        texture: 'خشونة الملمس',
+        spots: 'بقع داكنة',
+        shine: 'لمعة',
+        evenness: 'عدم تجانس'
+    };
+
+    var SRGB_LUT = null;
+
+    function srgbToLinear(v) {
+        if (!SRGB_LUT) {
+            SRGB_LUT = new Float32Array(256);
+            for (var i = 0; i < 256; i++) {
+                var c = i / 255;
+                SRGB_LUT[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+            }
+        }
+        return SRGB_LUT[v];
+    }
+
+    function bandFor(score) {
+        for (var i = 0; i < BANDS.length; i++) {
+            if (score >= BANDS[i].min) return BANDS[i];
+        }
+        return BANDS[BANDS.length - 1];
+    }
+
+    function clamp01(v) {
+        return v < 0 ? 0 : v > 1 ? 1 : v;
+    }
+
+    function softScore(v, goodAt, badAt) {
+        /* 100 at or below goodAt, 0 at or above badAt, linear between */
+        if (badAt === goodAt) return 100;
+        return Math.round(100 * (1 - clamp01((v - goodAt) / (badAt - goodAt))));
+    }
+
+    /* sRGB planes to CIELAB planes, D65 */
+    function labPlanes(img, w, h) {
+        var d = img.data;
+        var n = w * h;
+        var L = new Float32Array(n);
+        var A = new Float32Array(n);
+        var B = new Float32Array(n);
+        var Xn = 0.95047, Yn = 1.0, Zn = 1.08883;
+        for (var i = 0, p = 0; i < n; i++, p += 4) {
+            var r = srgbToLinear(d[p]);
+            var g = srgbToLinear(d[p + 1]);
+            var b = srgbToLinear(d[p + 2]);
+            var X = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / Xn;
+            var Y = (0.2126729 * r + 0.7151522 * g + 0.0721750 * b) / Yn;
+            var Z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / Zn;
+            var fx = X > 0.008856 ? Math.cbrt(X) : 7.787 * X + 16 / 116;
+            var fy = Y > 0.008856 ? Math.cbrt(Y) : 7.787 * Y + 16 / 116;
+            var fz = Z > 0.008856 ? Math.cbrt(Z) : 7.787 * Z + 16 / 116;
+            L[i] = 116 * fy - 16;
+            A[i] = 500 * (fx - fy);
+            B[i] = 200 * (fy - fz);
+        }
+        return { L: L, A: A, B: B, w: w, h: h };
+    }
+
+    function rectMask(rect, w, h) {
+        var x0 = Math.max(0, Math.floor(rect.x));
+        var y0 = Math.max(0, Math.floor(rect.y));
+        var x1 = Math.min(w, Math.ceil(rect.x + rect.w));
+        var y1 = Math.min(h, Math.ceil(rect.y + rect.h));
+        if (x1 - x0 < 4 || y1 - y0 < 4) return null;
+        return { x0: x0, y0: y0, x1: x1, y1: y1 };
+    }
+
+    /* mean and spread of a plane inside a box */
+    function planeStats(planes, m, plane) {
+        var P = planes[plane];
+        var w = planes.w;
+        var sum = 0, sum2 = 0, n = 0;
+        for (var y = m.y0; y < m.y1; y++) {
+            var row = y * w;
+            for (var x = m.x0; x < m.x1; x++) {
+                var v = P[row + x];
+                sum += v;
+                sum2 += v * v;
+                n++;
+            }
+        }
+        if (!n) return null;
+        var mean = sum / n;
+        var varr = Math.max(0, sum2 / n - mean * mean);
+        return { mean: mean, sd: Math.sqrt(varr), n: n };
+    }
+
+    /* mean absolute 4-neighbour Laplacian on L: high-frequency energy */
+    function roughness(planes, m) {
+        var L = planes.L;
+        var w = planes.w;
+        var sum = 0, n = 0;
+        for (var y = m.y0 + 1; y < m.y1 - 1; y++) {
+            var row = y * w;
+            for (var x = m.x0 + 1; x < m.x1 - 1; x++) {
+                var i = row + x;
+                var lap = 4 * L[i] - L[i - 1] - L[i + 1] - L[i - w] - L[i + w];
+                sum += Math.abs(lap);
+                n++;
+            }
+        }
+        return n ? sum / n : 0;
+    }
+
+    /* fraction of bright, low-chroma pixels: specular shine, reads as oiliness */
+    function specularFraction(planes, m) {
+        var L = planes.L, A = planes.A, B = planes.B;
+        var w = planes.w;
+        var hit = 0, n = 0;
+        for (var y = m.y0; y < m.y1; y++) {
+            var row = y * w;
+            for (var x = m.x0; x < m.x1; x++) {
+                var i = row + x;
+                if (L[i] > 82 && Math.sqrt(A[i] * A[i] + B[i] * B[i]) < 12) hit++;
+                n++;
+            }
+        }
+        return n ? hit / n : 0;
+    }
+
+    function medianL(planes, m) {
+        var hist = new Float64Array(101);
+        var L = planes.L, w = planes.w, n = 0;
+        for (var y = m.y0; y < m.y1; y++) {
+            var row = y * w;
+            for (var x = m.x0; x < m.x1; x++) {
+                var b = Math.max(0, Math.min(100, Math.round(L[row + x])));
+                hist[b]++;
+                n++;
+            }
+        }
+        if (!n) return 0;
+        var half = n / 2, acc = 0;
+        for (var k = 0; k < 101; k++) {
+            acc += hist[k];
+            if (acc >= half) return k;
+        }
+        return 50;
+    }
+
+    /* dark spots: 8x8 cells darker than the region median by a margin taken
+       from the face's own spread, counted per 1000 cells of the region */
+    function spotDensity(planes, m, margin) {
+        var L = planes.L, w = planes.w;
+        var med = medianL(planes, m);
+        var cell = 8;
+        var cells = 0, dark = 0;
+        for (var y = m.y0; y < m.y1 - cell; y += cell) {
+            for (var x = m.x0; x < m.x1 - cell; x += cell) {
+                var sum = 0, n = 0;
+                for (var yy = y; yy < y + cell; yy++) {
+                    var row = yy * w;
+                    for (var xx = x; xx < x + cell; xx++) {
+                        sum += L[row + xx];
+                        n++;
+                    }
+                }
+                cells++;
+                if (sum / n < med - margin) dark++;
+            }
+        }
+        return cells ? (dark / cells) * 1000 : 0;
+    }
+
+    function analyseSkin(work, regions, faceBox) {
+        var W = work.width, H = work.height;
+        /* normalise the analysis to face size, so resolution and distance from
+           the phone do not change the numbers */
+        var fw = faceBox && faceBox.width ? faceBox.width : W * 0.5;
+        var scale = Math.min(1.5, Math.max(0.15, 300 / Math.max(40, fw)));
+        var aw = Math.max(32, Math.round(W * scale));
+        var ah = Math.max(32, Math.round(H * scale));
+
+        var c = document.createElement('canvas');
+        c.width = aw;
+        c.height = ah;
+        var ctx = c.getContext('2d');
+        if (!ctx) return null;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(work, 0, 0, aw, ah);
+        var img;
+        try { img = ctx.getImageData(0, 0, aw, ah); } catch (e) { return null; }
+
+        var planes = labPlanes(img, aw, ah);
+
+        var faceRect = { x: 0, y: 0, w: 0, h: 0 };
+        if (faceBox) {
+            faceRect = { x: faceBox.x * scale, y: faceBox.y * scale, w: faceBox.width * scale, h: faceBox.height * scale };
+        } else {
+            faceRect = { x: 0, y: 0, w: aw, h: ah };
+        }
+        var fm = rectMask(faceRect, aw, ah);
+        if (!fm) return null;
+
+        var faceA = planeStats(planes, fm, 'A');
+        var faceL = planeStats(planes, fm, 'L');
+        if (!faceA || !faceL) return null;
+        var faceRough = Math.max(0.35, roughness(planes, fm));
+        var faceSpec = Math.max(0.004, specularFraction(planes, fm));
+        var faceSd = Math.max(0.6, faceL.sd);
+        var spotMargin = Math.max(4.5, 0.85 * faceSd);
+
+        var perRegion = [];
+        var totalArea = 0, weighted = 0;
+
+        regions.forEach(function (r) {
+            var m = rectMask({ x: r.rect.x * scale, y: r.rect.y * scale, w: r.rect.w * scale, h: r.rect.h * scale }, aw, ah);
+            if (!m) return;
+            var st = planeStats(planes, m, 'A');
+            var sl = planeStats(planes, m, 'L');
+            if (!st || !sl) return;
+            var rough = roughness(planes, m);
+            var spec = specularFraction(planes, m);
+            var spots = spotDensity(planes, m, spotMargin);
+
+            var deltaA = st.mean - faceA.mean;                 /* relative redness */
+            var ratioRough = rough / faceRough;
+            var ratioSpec = spec / faceSpec;
+            var ratioSd = sl.sd / faceSd;
+
+            var metrics = {
+                redness: softScore(deltaA, 1.0, 6.5),
+                texture: softScore(ratioRough, 0.95, 2.0),
+                spots: softScore(spots, 6, 60),
+                shine: softScore(ratioSpec, 1.15, 3.0),
+                evenness: softScore(ratioSd, 0.85, 1.65)
+            };
+
+            var score = 0;
+            var worst = null;
+            for (var k in METRIC_WEIGHTS) {
+                score += METRIC_WEIGHTS[k] * metrics[k];
+                if (!worst || metrics[k] < metrics[worst]) worst = k;
+            }
+            score = Math.round(score);
+            var area = m.x1 - m.x0;
+            var area2 = m.y1 - m.y0;
+            var px = area * area2;
+            totalArea += px;
+            weighted += score * px;
+
+            perRegion.push({
+                id: r.id,
+                label: r.label,
+                index: score,
+                band: bandFor(score).key,
+                band_label: bandFor(score).label,
+                driver: metrics[worst] < 85 ? METRIC_LABELS[worst] : 'متوازن',
+                metrics: metrics,
+                raw: {
+                    delta_a: Math.round(deltaA * 100) / 100,
+                    texture_ratio: Math.round(ratioRough * 100) / 100,
+                    spot_density: Math.round(spots * 10) / 10,
+                    shine_ratio: Math.round(ratioSpec * 100) / 100,
+                    evenness_ratio: Math.round(ratioSd * 100) / 100
+                }
+            });
+        });
+
+        if (!perRegion.length) return null;
+        var overall = totalArea ? Math.round(weighted / totalArea) : 0;
+        return {
+            version: METRICS_VERSION,
+            overall: overall,
+            band: bandFor(overall).key,
+            band_label: bandFor(overall).label,
+            weights: METRIC_WEIGHTS,
+            overall_weighting: 'area',
+            face_baseline: {
+                a_mean: Math.round(faceA.mean * 100) / 100,
+                l_mean: Math.round(faceL.mean * 100) / 100,
+                l_sd: Math.round(faceL.sd * 100) / 100,
+                roughness: Math.round(faceRough * 100) / 100,
+                specular: Math.round(faceSpec * 10000) / 10000
+            },
+            regions: perRegion
+        };
+    }
+
     /* ---------- run ---------- */
 
     async function inputBytes(input) {
@@ -1316,6 +1691,9 @@ body {
                 return;
             }
             var boxes = buildRegions(hit.pts, work.width, work.height);
+            var scores = null;
+            try { scores = analyseSkin(work, boxes, hit.box); } catch (e) { scores = null; }
+            state.scores = scores;
             state.regions = boxes;
             state.faceFound = true;
             state.work = work;
@@ -1334,7 +1712,8 @@ body {
                     mirrored: !!opts.mirrored,
                     source: state.source,
                     hit: hit,
-                    regions: boxes
+                    regions: boxes,
+                    scores: scores
                 });
                 state.saved = true;
             } catch (e) {
@@ -1791,6 +2170,7 @@ body {
                 var n = normRect(r.rect, W, H);
                 return { id: r.id, label: r.label, x: round(n.x), y: round(n.y), w: round(n.w), h: round(n.h), visible: !!r.visible };
             }),
+            scores: o.scores || null,
             app_version: APP_VERSION,
             landmark_scheme: 'face-api-68-tiny'
         };
@@ -1813,8 +2193,12 @@ body {
             await Storage.local.save(rec);
             if (syncOn()) {
                 try {
-                    await Storage.remote.save(rec);
+                    var res = await Storage.remote.save(rec);
                     rec.sync = 'remote';
+                    rec.remote_id = res.id;
+                    rec.remote_path = res.path;
+                    rec.remote_bytes = res.bytes;
+                    state.lastRemote = res;
                     await Storage.local.markSynced(rec.id);
                 } catch (e) {
                     rec.sync = 'pending';
@@ -1829,6 +2213,22 @@ body {
             save: async function (rec) {
                 await tx('readwrite', function (store) { store.put(rec); });
                 return rec.id;
+            },
+            patch: async function (id, fields) {
+                var db = await dbOpen();
+                await new Promise(function (resolve) {
+                    var t = db.transaction(STORE, 'readwrite');
+                    var s = t.objectStore(STORE);
+                    var g = s.get(id);
+                    g.onsuccess = function () {
+                        var r = g.result;
+                        if (!r) { resolve(); return; }
+                        for (var k in fields) r[k] = fields[k];
+                        s.put(r);
+                    };
+                    t.oncomplete = resolve;
+                    t.onerror = resolve;
+                });
             },
             markSynced: async function (id) {
                 var db = await dbOpen();
@@ -1857,56 +2257,94 @@ body {
                 if (extra) for (var k in extra) h[k] = extra[k];
                 return h;
             },
-            imagePath: function (rec) {
-                return rec.id + '.' + extFor(rec.image_mime);
+            uuid: function () {
+                if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+                var b = new Uint8Array(16);
+                if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(b);
+                else for (var i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+                b[6] = (b[6] & 0x0f) | 0x40;
+                b[8] = (b[8] & 0x3f) | 0x80;
+                var h = [];
+                for (var j = 0; j < 16; j++) h.push((b[j] + 0x100).toString(16).slice(1));
+                return h.slice(0, 4).join('') + '-' + h.slice(4, 6).join('') + '-' + h.slice(6, 8).join('') +
+                    '-' + h.slice(8, 10).join('') + '-' + h.slice(10).join('');
             },
-            /* POST {url}/storage/v1/object/{bucket}/{path}, then
-               POST {url}/rest/v1/{table} with the row. Both are the documented
-               Supabase endpoints; the table and bucket names come from SYNC. */
+            /* Two calls, image first: POST the file into the bucket, then POST
+               the row with the path the bucket returned. No upsert header,
+               because the anon policy allows insert only. */
             save: async function (rec) {
                 var base = SYNC.supabaseUrl.replace(/\/$/, '');
-                var path = Storage.remote.imagePath(rec);
-                if (rec.image) {
-                    var up = await fetch(base + '/storage/v1/object/' + SYNC.bucket + '/' + path, {
+                var id = rec.remote_id || Storage.remote.uuid();
+                if (!rec.remote_id) {
+                    rec.remote_id = id;
+                    await Storage.local.patch(rec.id, { remote_id: id });
+                }
+                var name = id + '.' + extFor(rec.image_mime);
+
+                if (rec.image && !rec.remote_path) {
+                    var up = await fetch(base + '/storage/v1/object/' + SYNC.bucket + '/' + name, {
                         method: 'POST',
-                        headers: Storage.remote.headers({
-                            'Content-Type': rec.image_mime || 'image/jpeg',
-                            'x-upsert': 'true',
-                            'cache-control': 'max-age=31536000'
-                        }),
+                        headers: Storage.remote.headers({ 'Content-Type': rec.image_mime || 'image/jpeg' }),
                         body: rec.image
                     });
                     if (!up.ok) throw new Error('storage ' + up.status);
+                    var info = null;
+                    try { info = await up.json(); } catch (e) { info = null; }
+                    rec.remote_path = (info && info.Key) || (SYNC.bucket + '/' + name);
+                    rec.remote_bytes = rec.image.size;
+                    await Storage.local.patch(rec.id, {
+                        remote_id: id,
+                        remote_path: rec.remote_path,
+                        remote_bytes: rec.remote_bytes
+                    });
                 }
+
+                var sc = rec.scores || null;
+                var raw = {};
+                if (sc) sc.regions.forEach(function (r) { raw[r.id] = r.raw; });
                 var row = {
-                    id: rec.id,
-                    captured_at: rec.iso,
+                    id: id,
+                    created_at: rec.iso,
                     source: rec.source,
-                    mirrored: rec.mirrored,
-                    label: rec.label || '',
-                    image_path: path,
-                    image_mime: rec.image_mime,
-                    image_width: rec.frame_w,
-                    image_height: rec.frame_h,
-                    analysed_width: rec.analysed_w,
-                    analysed_height: rec.analysed_h,
-                    face_box: rec.box,
-                    face_score: rec.score,
+                    image_path: rec.remote_path || (SYNC.bucket + '/' + name),
+                    face_box: {
+                        x: rec.box ? rec.box.x : null,
+                        y: rec.box ? rec.box.y : null,
+                        w: rec.box ? rec.box.w : null,
+                        h: rec.box ? rec.box.h : null,
+                        score: rec.score
+                    },
                     landmarks: rec.landmarks,
-                    landmark_scheme: rec.landmark_scheme,
-                    regions: rec.regions,
-                    app_version: rec.app_version
+                    measurements: {
+                        version: METRICS_VERSION,
+                        weights: METRIC_WEIGHTS,
+                        face_baseline: sc ? sc.face_baseline : null,
+                        regions: raw
+                    },
+                    result: sc ? {
+                        overall: sc.overall,
+                        band: sc.band,
+                        band_label: sc.band_label,
+                        overall_weighting: sc.overall_weighting,
+                        regions: sc.regions.map(function (r) {
+                            return { id: r.id, label: r.label, index: r.index, band: r.band, driver: r.driver, metrics: r.metrics };
+                        })
+                    } : { overall: null, regions: [] },
+                    label: rec.label || '',
+                    device_note: 'app ' + rec.app_version + '; ' + rec.source + (rec.mirrored ? '; mirrored' : '') +
+                        '; frame ' + rec.frame_w + 'x' + rec.frame_h + '; analysed ' + rec.analysed_w + 'x' + rec.analysed_h +
+                        '; image_bytes ' + (rec.image ? rec.image.size : 0)
                 };
                 var ins = await fetch(base + '/rest/v1/' + SYNC.table, {
                     method: 'POST',
                     headers: Storage.remote.headers({
                         'Content-Type': 'application/json',
-                        'Prefer': 'resolution=merge-duplicates,return=minimal'
+                        'Prefer': 'return=minimal'
                     }),
                     body: JSON.stringify(row)
                 });
                 if (!ins.ok) throw new Error('rest ' + ins.status);
-                return true;
+                return { id: id, path: rec.remote_path, bytes: rec.remote_bytes || 0 };
             }
         }
     };
@@ -1939,6 +2377,27 @@ body {
         var btn = document.getElementById('nz-export');
         if (btn) btn.disabled = !(state.records > 0);
         return state.records;
+    }
+
+    /* anything that failed to reach the server is retried quietly the next
+       time the app opens, a few at a time */
+    async function flushPending() {
+        if (!syncOn()) return 0;
+        var recs;
+        try { recs = await allScans(); } catch (e) { return 0; }
+        var pending = recs.filter(function (r) { return r.sync !== 'remote'; });
+        var done = 0;
+        for (var i = 0; i < pending.length && i < 20; i++) {
+            try {
+                await Storage.remote.save(pending[i]);
+                await Storage.local.markSynced(pending[i].id);
+                done++;
+            } catch (e) {
+                break;
+            }
+        }
+        if (done) refreshCount();
+        return done;
     }
 
     async function allScans() {
@@ -2051,7 +2510,7 @@ body {
     function buildManifest(recs) {
         return {
             dataset: 'nadartkom-scans',
-            version: 1,
+            version: 2,
             app: { name: 'nadartkom', display_name: APP_NAME, version: APP_VERSION },
             exported_at: new Date().toISOString(),
             count: recs.length,
@@ -2061,8 +2520,12 @@ body {
             landmark_count: 68,
             region_ids: ['forehead', 'scalp', 'periorbital_l', 'periorbital_r', 'under_eye_l',
                 'under_eye_r', 'cheek_l', 'cheek_r', 'nose', 'jaw'],
+            metrics_version: METRICS_VERSION,
+            metric_weights: METRIC_WEIGHTS,
+            score_bands: BANDS.map(function (b) { return { key: b.key, label: b.label, min: b.min }; }),
+            score_method: 'relative to the same face in the same frame; overall is the mean of the region indices weighted by region area',
             classes: [],
-            classes_note: 'seven cosmetic classes not implemented in this prototype; result.scores is always null',
+            classes_note: 'seven cosmetic classes not implemented; scores are pixel-derived cosmetic indices, not disease classes',
             records: recs.map(function (r) {
                 return {
                     id: r.id,
@@ -2083,11 +2546,12 @@ body {
                         landmark_scheme: 'face-api-68-tiny'
                     },
                     regions: r.regions,
+                    scores: r.scores || null,
                     result: {
                         face_found: true,
                         regions_visible: r.regions.filter(function (x) { return x.visible; }).length,
                         regions_total: r.regions.length,
-                        scores: null
+                        scores: r.scores || null
                     },
                     app_version: r.app_version
                 };
@@ -2167,13 +2631,13 @@ body {
         var foot = state.model === 'loading'
             ? '<div class="nz-progress"><div class="nz-bar"><span style="width:' + state.progress + '%"></span></div>' +
               '<p class="nz-note">بنجهّز الكاشف على الجهاز... ' + state.progress + '%</p></div>'
-            : '<p class="nz-note">مفيش درجات ولا تصنيفات في النسخة دي.</p>';
+            : '<p class="nz-note">المؤشرات بتتحسب من الصورة نفسها، مش من قاعدة بيانات.</p>';
 
         var count = state.records < 0 ? '—' : String(state.records);
         var recCard = '<section class="nz-card nz-reccard">' +
             '<h2 class="nz-h2">سجل المسوحات على الجهاز</h2>' +
             '<p class="nz-note nz-recnote">المسوحات المحفوظة: <strong id="nz-count">' + count + '</strong>' +
-            ' من آخر ' + CAP + '. بتتحفظ على الموبايل بس، مفيش رفع لأي سيرفر.</p>' +
+            ' من آخر ' + CAP + '. ' + (syncOn() ? 'بتتحفظ على الموبايل وبتترفع للسيرفر.' : 'بتتحفظ على الموبايل بس.') + '</p>' +
             '<button type="button" class="nz-btn nz-quiet nz-exportbtn" id="nz-export" data-act="export"' +
             (state.records > 0 ? '' : ' disabled') + '>تصدير المسوحات</button>' +
             '<p class="nz-note nz-exportmsg" id="nz-exportmsg">' + esc(state.exportMsg || '') + '</p>' +
@@ -2250,16 +2714,34 @@ body {
                   '<input type="text" id="nz-label" class="nz-labelinput" maxlength="80" ' +
                   'placeholder="سيبها فاضية في جلسة عميل حقيقي" value="' + esc(state.label) + '"></label>'
                 : '';
-            rows = '<section class="nz-card"><h2 class="nz-h2">المناطق</h2><ul class="nz-list">' +
+            var sc = state.scores;
+            var byId = {};
+            if (sc) sc.regions.forEach(function (x) { byId[x.id] = x; });
+            var overall = sc
+                ? '<section class="nz-card nz-overall">' +
+                  '<div class="nz-overallnum nz-band-' + sc.band + '">' + sc.overall + '</div>' +
+                  '<div class="nz-overalltext"><h2 class="nz-h2">المؤشر العام</h2>' +
+                  '<p class="nz-note">' + esc(sc.band_label) + ' · متوسط مرجّح بمساحة كل منطقة على الوش</p></div>' +
+                  '</section>'
+                : '';
+            rows = overall +
+                '<section class="nz-card"><h2 class="nz-h2">المناطق</h2><ul class="nz-list">' +
                 state.regions.map(function (r, i) {
+                    var m = byId[r.id];
+                    if (!m) {
+                        return '<li class="nz-row"><span class="nz-num">' + (i + 1) + '</span>' +
+                            '<span class="nz-label">' + esc(r.label) + '</span>' +
+                            '<span class="nz-state nz-state-off">مش ظاهر</span></li>';
+                    }
                     return '<li class="nz-row"><span class="nz-num">' + (i + 1) + '</span>' +
-                        '<span class="nz-label">' + esc(r.label) + '</span>' +
-                        '<span class="' + (r.visible ? 'nz-state' : 'nz-state nz-state-off') + '">' +
-                        (r.visible ? 'ظاهر' : 'مش ظاهر') + '</span></li>';
+                        '<span class="nz-label">' + esc(r.label) +
+                        '<span class="nz-driver">' + esc(m.driver) + '</span></span>' +
+                        '<span class="nz-score nz-band-' + m.band + '">' + m.index + '</span>' +
+                        '<span class="nz-bandtag nz-band-' + m.band + '">' + esc(m.band_label) + '</span></li>';
                 }).join('') +
                 '</ul></section>' +
                 saved + labelBox +
-                '<p class="nz-note nz-foot">مفيش أي درجات أو تصنيفات. المناطق بس.</p>';
+                '<p class="nz-note nz-foot">الأرقام دي مؤشرات تجميلية مقاسة من الصورة، مش تشخيص طبي.</p>';
         }
 
         var overlay = state.busy
@@ -2339,12 +2821,13 @@ body {
         }
     });
 
-    window.__nzDbg = function () { return { guide: state.guide, m: live.metrics, progress: live.progress, screen: state.screen, camState: state.camState, records: state.records }; };
+    window.__nzDbg = function () { return { guide: state.guide, m: live.metrics, progress: live.progress, screen: state.screen, camState: state.camState, records: state.records, scores: state.scores, lastRemote: state.lastRemote || null }; };
     window.__nzRun = run;
     window.__nzLive = openLive;
     render();
     refreshCount();
     loadModel();
+    setTimeout(flushPending, 1500);
 
 })();
 </script>
