@@ -1364,7 +1364,8 @@ body {
         overlay: null,
         dc: null,
         lastT: 0,
-        misses: 0
+        misses: 0,
+        noFaceSince: 0
     };
 
     var LIVE_W = 256;
@@ -1632,14 +1633,37 @@ body {
         } catch (e) {
             res = null;
         }
+        /* a face far from the phone is smaller than the first pass can see at
+           this resolution; look again wider before deciding nobody is there */
+        if (!res) {
+            try {
+                res = await faceapi
+                    .detectSingleFace(dc, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.16 }))
+                    .withFaceLandmarks(true);
+            } catch (e) {
+                res = null;
+            }
+        }
         if (!live.running) { live.busy = false; return; }
 
         var pts = res && res.landmarks ? res.landmarks.positions.map(function (p) { return { x: p.x, y: p.y }; }) : null;
         var box = res ? res.detection.box : null;
         var stats = box ? boxStats(ctx, box, dw, dh) : null;
-        var g = box && pts && pts.length === 68
-            ? guidance(box, pts, dw, dh, stats)
-            : { text: 'حط وشك في الكادر', kind: 'wait', good: false };
+        var g;
+        if (box && pts && pts.length === 68) {
+            live.noFaceSince = 0;
+            g = guidance(box, pts, dw, dh, stats);
+        } else {
+            var now2 = performance.now();
+            if (!live.noFaceSince) live.noFaceSince = now2;
+            /* only blame his framing once we have really looked and found nothing */
+            var waited = now2 - live.noFaceSince;
+            g = {
+                text: waited > 2200 ? 'حط وشك في الكادر' : 'بنحاول نلاقي وشك...',
+                kind: 'wait',
+                good: false
+            };
+        }
 
         drawOverlay(live.overlay, box, pts, dw, dh);
         setGuide(g.text, g.kind);
