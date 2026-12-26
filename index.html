@@ -827,6 +827,79 @@ body {
     line-height: 1.9;
 }
 
+.nz-hidden { display: none !important; }
+
+.nz-arrow {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 0;
+    height: 0;
+    font-size: 0;
+    border-top: 18px solid transparent;
+    border-bottom: 18px solid transparent;
+    filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.5));
+    pointer-events: none;
+    animation: nz-nudge 0.9s ease-in-out infinite;
+}
+
+.nz-arrow-r {
+    right: 18px;
+    border-left: 26px solid #fff;
+}
+
+.nz-arrow-l {
+    left: 18px;
+    border-right: 26px solid #fff;
+}
+
+@keyframes nz-nudge {
+    0%, 100% { opacity: 0.65; }
+    50% { opacity: 1; }
+}
+
+.nz-gaugewrap {
+    padding: 14px 4px 0;
+}
+
+.nz-gauge {
+    position: relative;
+    height: 8px;
+    border-radius: 999px;
+    background: #eae2d6;
+    overflow: hidden;
+}
+
+.nz-gaugetarget {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: #e6efe2;
+}
+
+.nz-gaugemark {
+    position: absolute;
+    top: -3px;
+    width: 4px;
+    height: 14px;
+    margin-left: -2px;
+    border-radius: 2px;
+    background: var(--nz-accent);
+}
+
+.nz-gaugetext {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-top: 8px;
+    font-size: 12.5px;
+    color: var(--nz-muted);
+}
+
+.nz-yaw {
+    font-variant-numeric: tabular-nums;
+}
+
 </style>
 </head>
 <body>
@@ -1827,6 +1900,9 @@ body {
         { id: 'close', label: 'قرّب', hint: 'قرّب الموبايل من الخد والأنف' }
     ];
 
+    var TURN_MIN = 0.055;
+    var TURN_MAX = 0.46;
+
     var session = {
         active: false,
         step: 0,
@@ -1834,6 +1910,9 @@ body {
         progress: 0,
         frames: [],
         redo: false,
+        elapsed: 0,
+        stepStart: 0,
+        manual: false,
         error: ''
     };
 
@@ -1896,9 +1975,9 @@ body {
         if (ctx.stats && ctx.stats.grad < 4.5) return bad('ثبّت الموبايل');
 
         if (step === 'close') {
-            if (bw < 0.68) return bad('قرّب الموبايل أكتر');
-            if (bw > 0.98) return bad('بعّد شوية');
-            if (Math.abs(cx - 0.5) > 0.18) return bad('خلّي الخد والأنف في النص');
+            var tall = (ctx.box.height / ctx.H) >= 0.72;
+            if (bw < 0.55 && !tall) return bad('قرّب الموبايل أكتر');
+            if (Math.abs(cx - 0.5) > 0.20) return bad('خلّي الخد والأنف في النص');
             return good();
         }
 
@@ -1919,15 +1998,20 @@ body {
             if (ear < 0.17) return bad('افتح عينيك');
             return good();
         }
-        if (step === 'right') {
-            if (yaw < 0.10) return bad('لف وشك ناحية يمينك أكتر');
-            if (yaw > 0.34) return bad('لف أقل شوية، مش للآخر');
-            return good();
-        }
-        if (step === 'left') {
-            if (yaw > -0.10) return bad('لف وشك ناحية شمالك أكتر');
-            if (yaw < -0.34) return bad('لف أقل شوية، مش للآخر');
-            return good();
+        if (step === 'right' || step === 'left') {
+            /* a usable three-quarter frame, not a specific angle: any clearly
+               measurable turn counts, whichever way he actually turned, and
+               both eyes have to still be there. Never a dead end. */
+            var mag = Math.abs(yaw);
+            var earSide = eyeAspect(ctx.pts);
+            if (earSide < 0.09) return bad('بان عين واحدة بس، لف أقل شوية');
+            if (mag < TURN_MIN) {
+                var want = step === 'right' ? 'يمينك' : 'شمالك';
+                if (yaw * (step === 'right' ? 1 : -1) < -0.03) return bad('لف الناحية التانية شوية');
+                return bad('لف وشك ناحية ' + want + ' أكتر');
+            }
+            if (mag > TURN_MAX) return bad('رجّع وشك شوية');
+            return good('تمام كده');
         }
         return bad('حط وشك في الكادر');
     }
@@ -1939,6 +2023,9 @@ body {
         session.progress = 0;
         session.frames = [];
         session.error = '';
+        session.elapsed = 0;
+        session.stepStart = (window.performance ? performance.now() : Date.now());
+        session.manual = false;
         state.sessionStep = 0;
         state.sessionFrames = [];
     }
@@ -1947,6 +2034,7 @@ body {
         if (!session.active) return;
         session.hold = 0;
         session.progress = 0;
+        session.stepStart = (window.performance ? performance.now() : Date.now());
         /* the frame for this step, if one was already taken, is dropped */
         session.frames = session.frames.filter(function (f) { return f.step !== STEPS[session.step].id; });
         state.sessionFrames = session.frames.map(function (f) { return f.step; });
@@ -1961,7 +2049,10 @@ body {
         render();
     }
 
+    var manualSince = 0;
+
     function renderSessionHeader() {
+        manualSince = (window.performance ? performance.now() : Date.now());
         var h = document.getElementById('nz-stephead');
         if (!h) return;
         var s = STEPS[session.step];
@@ -1981,7 +2072,7 @@ body {
 
     /* ---------- capture and advance ---------- */
 
-    async function captureStep() {
+    async function captureStep(isManual) {
         if (!session.active) return;
         var s = STEPS[session.step];
         session.hold = 0;
@@ -1991,6 +2082,8 @@ body {
         live.paused = true;
 
         if (s.id === 'light') {
+            session.elapsed = 0;
+            session.stepStart = (window.performance ? performance.now() : Date.now());
             session.step++;
             live.paused = false;
             live.busy = false;
@@ -2019,10 +2112,12 @@ body {
             var hit = await detectFace(work, false);
             if (!hit) throw new Error('الوش مش اتقري في اللقطة دي');
             session.frames = session.frames.filter(function (f) { return f.step !== s.id; });
-            session.frames.push({ step: s.id, blob: blob, work: work, pts: hit.pts, box: hit.box, score: hit.score });
+            session.frames.push({ step: s.id, blob: blob, work: work, pts: hit.pts, box: hit.box, score: hit.score, manual: !!isManual });
             state.sessionFrames = session.frames.map(function (f) { return f.step; });
             session.step++;
             session.error = '';
+            session.elapsed = 0;
+            session.stepStart = (window.performance ? performance.now() : Date.now());
             if (session.step >= STEPS.length) {
                 live.paused = false;
                 live.busy = false;
@@ -2974,6 +3069,42 @@ body {
         }
     }
 
+
+    /* the turn gauge, the arrow and the raw angle, so he is never guessing */
+    function updateTurnUi(step, box, pts, W) {
+        var gauge = document.getElementById('nz-gauge');
+        var arrow = document.getElementById('nz-arrow');
+        var mark = document.getElementById('nz-mark');
+        var text = document.getElementById('nz-gaugetext');
+        var yawEl = document.getElementById('nz-yaw');
+        var target = document.getElementById('nz-target');
+        if (!gauge) return;
+
+        if (step !== 'right' && step !== 'left' || !box || !pts || pts.length !== 68) {
+            gauge.className = 'nz-gaugewrap nz-hidden';
+            if (arrow) arrow.className = 'nz-arrow nz-hidden';
+            return;
+        }
+        var yaw = yawOf(box, pts);
+        var want = step === 'right' ? 1 : -1;
+        var mag = Math.abs(yaw);
+        gauge.className = 'nz-gaugewrap';
+        mark.style.left = Math.max(2, Math.min(98, ((yaw + 0.46) / 0.92) * 100)) + '%';
+        target.style.left = want > 0 ? '50%' : '5%';
+        target.style.width = '45%';
+        yawEl.textContent = 'زاوية: ' + yaw.toFixed(2);
+        if (mag < TURN_MIN) {
+            text.textContent = 'لف أكتر';
+            arrow.className = 'nz-arrow' + (want > 0 ? ' nz-arrow-r' : ' nz-arrow-l');
+        } else if (mag > TURN_MAX) {
+            text.textContent = 'رجّع وشك شوية';
+            arrow.className = 'nz-arrow' + (want > 0 ? ' nz-arrow-l' : ' nz-arrow-r');
+        } else {
+            text.textContent = 'تمام كده';
+            arrow.className = 'nz-arrow nz-hidden';
+        }
+    }
+
     async function frameStep(v, dt) {
         var dc = live.dc;
         var vw = v.videoWidth;
@@ -3033,6 +3164,16 @@ body {
                 luma: frameData
             });
             setGuide(chk.text, chk.ok ? 'good' : 'wait');
+            /* the gauge only makes sense once distance and light are settled */
+            var turnMsg = /لف|رجّع|تمام/.test(chk.text);
+            updateTurnUi(step, turnMsg ? box : null, pts, dw);
+            session.elapsed = (window.performance ? performance.now() : Date.now()) - session.stepStart;
+            var mb = document.getElementById('nz-manual');
+            if (mb) {
+                var waited = (window.performance ? performance.now() : Date.now()) - manualSince;
+                var show = waited > 6000 && step !== 'light';
+                mb.className = 'nz-retry nz-retry-quiet' + (show ? '' : ' nz-hidden');
+            }
             var need = step === 'light' ? 700 : STABLE_MS;
             if (chk.ok) {
                 session.hold += dt;
@@ -3217,9 +3358,10 @@ body {
                 ? new Blob([o.frontBlob], { type: 'image/jpeg' })
                 : (o.bytes ? new Blob([o.bytes], { type: o.mime || 'image/jpeg' }) : null),
             frames: (o.frames || []).map(function (f) {
-                return { step: f.step, image: f.blob, width: f.width, height: f.height, box: f.box };
+                return { step: f.step, image: f.blob, width: f.width, height: f.height, box: f.box, manual: !!f.manual };
             }),
             frame_steps: (o.frames || []).map(function (f) { return f.step; }),
+            manual_frames: (o.frames || []).filter(function (f) { return f.manual; }).map(function (f) { return f.step; }),
             image_mime: o.mime || 'image/jpeg',
             frame_w: state.frameW || W,
             frame_h: state.frameH || H,
@@ -3388,7 +3530,8 @@ body {
                         frames: (rec.frames || []).map(function (f) {
                             return { step: f.step, width: f.width, height: f.height };
                         }),
-                        frame_steps: rec.frame_steps || []
+                        frame_steps: rec.frame_steps || [],
+                        manual_frames: rec.manual_frames || []
                     },
                     result: sc ? {
                         overall: sc.overall,
@@ -3618,12 +3761,14 @@ body {
                     scores: r.scores || null,
                     conditions: r.conditions || null,
                     frame_steps: r.frame_steps || [],
+                    manual_frames: r.manual_frames || [],
                     frames: (r.frames || []).map(function (f) {
                         return {
                             step: f.step,
                             image: 'frames/' + r.id + '-' + f.step + '.jpg',
                             width: f.width,
-                            height: f.height
+                            height: f.height,
+                            manual: !!f.manual
                         };
                     }),
                     routine: r.routine || null,
@@ -3764,12 +3909,20 @@ body {
             '<div class="nz-videobox">' +
             '<video id="nz-video" class="nz-video" playsinline muted autoplay></video>' +
             '<canvas id="nz-over" class="nz-over"></canvas>' +
+            '<div class="nz-arrow nz-hidden" id="nz-arrow">›</div>' +
+            '</div>' +
+            '<div class="nz-gaugewrap nz-hidden" id="nz-gauge">' +
+            '<div class="nz-gauge"><span class="nz-gaugetarget" id="nz-target"></span>' +
+            '<span class="nz-gaugemark" id="nz-mark"></span></div>' +
+            '<div class="nz-gaugetext"><span id="nz-gaugetext"></span>' +
+            '<span class="nz-yaw" id="nz-yaw"></span></div>' +
             '</div>' +
             '<button type="button" class="nz-close" data-act="home">إغلاق</button>' +
             '<div class="nz-guidewrap">' +
             '<div class="nz-ring" id="nz-ring"><span class="nz-ringdot"></span></div>' +
             '<div class="nz-guide nz-guide-wait" id="nz-guide">' + esc(state.guide || 'حط وشك في الكادر') + '</div>' +
             '<div class="nz-sessionbtns">' +
+            '<button type="button" class="nz-retry nz-retry-quiet nz-hidden" id="nz-manual" data-act="manual">التقاط يدوي</button>' +
             '<button type="button" class="nz-retry nz-retry-quiet" data-act="redo">إعادة الخطوة</button>' +
             '<button type="button" class="nz-retry nz-retry-quiet" data-act="cancel">إلغاء المسح</button>' +
             '</div></div></main>';
@@ -3959,6 +4112,7 @@ body {
                 else if (act === 'camretry') openLive();
                 else if (act === 'export') exportScans();
                 else if (act === 'redo') redoStep();
+                else if (act === 'manual') captureStep(true);
                 else if (act === 'cancel') cancelSession();
                 else if (act === 'home') { stopCamera(); state.screen = 'home'; state.camState = 'idle'; render(); refreshCount(); }
                 else if (act === 'retry') loadModel();
