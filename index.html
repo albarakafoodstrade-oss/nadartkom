@@ -1341,7 +1341,18 @@ body {
        evenness are ratios against the face mean. Nothing is random, nothing is
        modelled from a database of other people. */
 
-    var METRICS_VERSION = 1;
+    var METRICS_VERSION = 2;
+
+    /* regions that exist on both sides of the face: judged together, so a
+       shadow on one cheek cannot make the two sides disagree */
+    var PAIRS = {
+        cheek_l: 'cheek_r',
+        cheek_r: 'cheek_l',
+        periorbital_l: 'periorbital_r',
+        periorbital_r: 'periorbital_l',
+        under_eye_l: 'under_eye_r',
+        under_eye_r: 'under_eye_l'
+    };
 
     var METRIC_WEIGHTS = {
         redness: 0.25,
@@ -1565,9 +1576,9 @@ body {
         var faceSd = Math.max(0.6, faceL.sd);
         var spotMargin = Math.max(4.5, 0.85 * faceSd);
 
-        var perRegion = [];
-        var totalArea = 0, weighted = 0;
-
+        /* first pass: raw measures for every region */
+        var rawBy = {};
+        var order = [];
         regions.forEach(function (r) {
             var m = rectMask({ x: r.rect.x * scale, y: r.rect.y * scale, w: r.rect.w * scale, h: r.rect.h * scale }, aw, ah);
             if (!m) return;
@@ -1577,47 +1588,91 @@ body {
             var rough = roughness(planes, m);
             var spec = specularFraction(planes, m);
             var spots = spotDensity(planes, m, spotMargin);
-
-            var deltaA = st.mean - faceA.mean;                 /* relative redness */
-            var ratioRough = rough / faceRough;
-            var ratioSpec = spec / faceSpec;
-            var ratioSd = sl.sd / faceSd;
-
-            var metrics = {
-                redness: softScore(deltaA, 1.0, 6.5),
-                texture: softScore(ratioRough, 0.95, 2.0),
-                spots: softScore(spots, 6, 60),
-                shine: softScore(ratioSpec, 1.15, 3.0),
-                evenness: softScore(ratioSd, 0.85, 1.65)
+            var cx = (m.x0 + m.x1) / 2;
+            rawBy[r.id] = {
+                id: r.id,
+                label: r.label,
+                side: cx < (fm.x0 + fm.x1) / 2 ? 1 : -1,
+                area: (m.x1 - m.x0) * (m.y1 - m.y0),
+                deltaA: st.mean - faceA.mean,
+                rough: rough,
+                spec: spec,
+                spots: spots,
+                sd: sl.sd
             };
+            order.push(r.id);
+        });
 
+        /* how much redder the left half of the face is than the right half, from
+           the face itself: this is the light, not the skin */
+        var midX = Math.round((fm.x0 + fm.x1) / 2);
+        var lm = rectMask({ x: fm.x0, y: fm.y0, w: midX - fm.x0, h: fm.y1 - fm.y0 }, aw, ah);
+        var rm = rectMask({ x: midX, y: fm.y0, w: fm.x1 - midX, h: fm.y1 - fm.y0 }, aw, ah);
+        var biasA = 0;
+        if (lm && rm) {
+            var la = planeStats(planes, lm, 'A');
+            var ra = planeStats(planes, rm, 'A');
+            if (la && ra) biasA = la.mean - ra.mean;
+        }
+
+        /* score each region from measures taken against the face mean and
+           against its own side's light bias */
+        order.forEach(function (id) {
+            var x = rawBy[id];
+            var deltaA = x.deltaA - x.side * biasA / 2;
+            x.metrics = {
+                redness: softScore(deltaA, 1.0, 6.5),
+                texture: softScore(x.rough / faceRough, 0.95, 2.0),
+                spots: softScore(x.spots, 6, 60),
+                shine: softScore(x.spec / faceSpec, 1.15, 3.0),
+                evenness: softScore(x.sd / faceSd, 0.85, 1.65)
+            };
+            x.deltaA = deltaA;
+        });
+
+        /* a paired region is judged from both sides at once, so the app can
+           never show a left/right gap that is really the lighting */
+        Object.keys(PAIRS).forEach(function (id) {
+            var a = rawBy[id];
+            var b = rawBy[PAIRS[id]];
+            if (!a || !b) return;
+            for (var k in METRIC_WEIGHTS) {
+                var v = (a.metrics[k] + b.metrics[k]) / 2;
+                a.metrics[k] = v;
+                b.metrics[k] = v;
+            }
+            a.paired = b.id;
+            b.paired = a.id;
+        });
+
+        var perRegion = [];
+        var totalArea = 0, weighted = 0;
+        order.forEach(function (id) {
+            var x = rawBy[id];
             var score = 0;
             var worst = null;
             for (var k in METRIC_WEIGHTS) {
-                score += METRIC_WEIGHTS[k] * metrics[k];
-                if (!worst || metrics[k] < metrics[worst]) worst = k;
+                score += METRIC_WEIGHTS[k] * x.metrics[k];
+                if (!worst || x.metrics[k] < x.metrics[worst]) worst = k;
             }
             score = Math.round(score);
-            var area = m.x1 - m.x0;
-            var area2 = m.y1 - m.y0;
-            var px = area * area2;
-            totalArea += px;
-            weighted += score * px;
-
+            totalArea += x.area;
+            weighted += score * x.area;
             perRegion.push({
-                id: r.id,
-                label: r.label,
+                id: x.id,
+                label: x.label,
                 index: score,
                 band: bandFor(score).key,
                 band_label: bandFor(score).label,
-                driver: metrics[worst] < 85 ? METRIC_LABELS[worst] : 'متوازن',
-                metrics: metrics,
+                driver: x.metrics[worst] < 85 ? METRIC_LABELS[worst] : 'متوازن',
+                paired_with: x.paired || null,
+                metrics: x.metrics,
                 raw: {
-                    delta_a: Math.round(deltaA * 100) / 100,
-                    texture_ratio: Math.round(ratioRough * 100) / 100,
-                    spot_density: Math.round(spots * 10) / 10,
-                    shine_ratio: Math.round(ratioSpec * 100) / 100,
-                    evenness_ratio: Math.round(ratioSd * 100) / 100
+                    delta_a: Math.round(x.deltaA * 100) / 100,
+                    texture_ratio: Math.round((x.rough / faceRough) * 100) / 100,
+                    spot_density: Math.round(x.spots * 10) / 10,
+                    shine_ratio: Math.round((x.spec / faceSpec) * 100) / 100,
+                    evenness_ratio: Math.round((x.sd / faceSd) * 100) / 100
                 }
             });
         });
@@ -1636,8 +1691,10 @@ body {
                 l_mean: Math.round(faceL.mean * 100) / 100,
                 l_sd: Math.round(faceL.sd * 100) / 100,
                 roughness: Math.round(faceRough * 100) / 100,
-                specular: Math.round(faceSpec * 10000) / 10000
+                specular: Math.round(faceSpec * 10000) / 10000,
+                red_bias: Math.round(biasA * 100) / 100
             },
+            paired_regions: Object.keys(PAIRS),
             regions: perRegion
         };
     }
