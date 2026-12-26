@@ -950,23 +950,15 @@ body {
     font-weight: 600;
 }
 
-.nz-consent {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding-top: 6px;
-}
-
-.nz-consenttext {
-    margin: 0 0 4px;
-    font-size: 13px;
-    line-height: 1.8;
+/* the only line about keeping photos: bottom of the page, small and muted */
+.nz-legal {
+    margin: 26px 0 0;
+    padding: 0;
+    font-size: 11px;
+    line-height: 1.7;
     color: var(--nz-muted);
-}
-
-.nz-declined {
-    color: #8a5a2a;
-    margin-top: 14px;
+    opacity: .75;
+    text-align: center;
 }
 
 </style>
@@ -1041,7 +1033,6 @@ body {
         pending: null,
         report: {},
         consent: null,
-        declined: false,
         pts: null,
         frameW: 0,
         frameH: 0,
@@ -2290,7 +2281,7 @@ body {
             if (prev && base.conditions) state.compare = compareScans(prev, base.conditions);
         } catch (e) { state.compare = null; }
         render();
-        goReport({
+        await keepScan({
             bytes: null,
             mime: 'image/jpeg',
             width: front.work.width,
@@ -2750,45 +2741,36 @@ body {
     /* ---------- run ---------- */
 
 
-    /* ---------- self-report and consent, after the analysis, before any save ---------- */
+    /* ---------- keep, right after the analysis ----------
+       Nothing is asked of the customer and nothing stops the scan: the result
+       appears and the scan is kept. The basis for keeping the photo is recorded
+       as "implied" on the record and on the uploaded row. Labels come later
+       from a specialist through expert_label. */
 
-    function goReport(pending) {
-        state.pending = pending;
-        state.declined = false;
-        state.saved = false;
-        state.saving = false;
-        state.screen = 'report';
-        render();
-    }
-
-    async function submitConsent(granted) {
-        var p = state.pending;
-        state.consent = granted;
+    async function keepScan(pending) {
         state.screen = 'result';
-        if (!granted || !p) {
-            state.declined = !granted;
-            state.saved = false;
+        state.saved = false;
+        state.saving = true;
+        render();
+        if (!pending) {
             state.saving = false;
-            state.pending = null;
             render();
             return;
         }
-        state.saving = true;
-        render();
         try {
             await saveScan({
-                bytes: p.bytes,
-                mime: p.mime,
-                width: p.width,
-                height: p.height,
-                mirrored: p.mirrored,
-                source: p.source,
-                hit: p.hit,
-                regions: p.regions,
-                scores: p.scores,
-                frames: p.frames,
-                frontBlob: p.frontBlob,
-                consent: { granted: true, at: new Date().toISOString() },
+                bytes: pending.bytes,
+                mime: pending.mime,
+                width: pending.width,
+                height: pending.height,
+                mirrored: pending.mirrored,
+                source: pending.source,
+                hit: pending.hit,
+                regions: pending.regions,
+                scores: pending.scores,
+                frames: pending.frames,
+                frontBlob: pending.frontBlob,
+                consent: { basis: 'implied', at: new Date().toISOString() },
                 reported: null,
                 expert_label: null
             });
@@ -2879,7 +2861,7 @@ body {
             render();
 
             var src = await inputBytes(input);
-            goReport({
+            await keepScan({
                 bytes: src.bytes,
                 mime: src.mime,
                 width: work.width,
@@ -3484,7 +3466,7 @@ body {
                 return { id: r.id, label: r.label, x: round(n.x), y: round(n.y), w: round(n.w), h: round(n.h), visible: !!r.visible };
             }),
             scores: o.scores || null,
-            consent: o.consent || { granted: false, at: null },
+            consent: o.consent || { basis: 'unstated', at: null },
             reported: o.reported || null,
             expert_label: o.expert_label === undefined ? null : o.expert_label,
             conditions: (o.scores && o.scores.conditions) || null,
@@ -3592,7 +3574,8 @@ body {
                the row with the path the bucket returned. No upsert header,
                because the anon policy allows insert only. */
             save: async function (rec) {
-                if (!rec.consent || !rec.consent.granted) throw new Error('no consent');
+                var basis = rec.consent && rec.consent.basis;
+                if (!basis || basis === 'declined') throw new Error('no consent basis');
                 var base = SYNC.supabaseUrl.replace(/\/$/, '');
                 var id = rec.remote_id || Storage.remote.uuid();
                 if (!rec.remote_id) {
@@ -3859,6 +3842,8 @@ body {
             score_method: 'relative to the same face in the same frame; overall is the mean of the region indices weighted by region area',
             measured_keys: ['scores', 'conditions', 'regions', 'face', 'measurements'],
             reported_keys: ['reported', 'label', 'expert_label'],
+            consent_basis: 'implied',
+            consent_note: 'the customer is asked nothing; every scan is kept under consent.basis = "implied" (the app may keep the photos to improve the analysis, stated in one line at the bottom of the page). No scan is uploaded without a basis on the record.',
             labels_note: 'measured = computed by the app from the pixels, never a label. reported and label are empty here: the customer is never asked anything. expert_label is reserved for a specialist reviewing a sample later. Never train on measured values as ground truth.',
             classes: [],
             classes_note: 'seven cosmetic classes not implemented; scores are pixel-derived cosmetic indices, not disease classes',
@@ -4136,18 +4121,11 @@ body {
     }
 
 
-    /* No questions are asked of the customer. The only thing on this screen is
-       the consent line: the scan works either way, but nothing is kept or
-       uploaded without a yes. Labels come later from a specialist. */
-    function reportView() {
-        return '<main class="nz-screen nz-report">' +
-            '<p class="nz-kicker">قبل ما نحفظ</p>' +
-            '<h1 class="nz-title nz-title-sm">حفظ الصورة</h1>' +
-            '<div class="nz-consent">' +
-            '<p class="nz-consenttext">الصورة ممكن تتحفظ عندنا لتحسين التحليل. لو مش موافق، النتيجة هتظهر عادي بس الصورة مش هتتحفظ ولا هتترفع.</p>' +
-            '<button type="button" class="nz-btn nz-primary" data-act="consent-yes">أوافق، احفظ المسح</button>' +
-            '<button type="button" class="nz-btn nz-quiet" data-act="consent-no">لا شكرًا، اعرض النتيجة بس</button>' +
-            '</div></main>';
+    /* The one line at the bottom of the page. No screen, no question, no
+       button: the scan never stops to ask anything. The record carries the
+       basis it was kept under (consent.basis = "implied"). */
+    function legalNote() {
+        return '<p class="nz-legal">التطبيق ممكن يحتفظ بالصور لتحسين التحليل.</p>';
     }
 
     function resultView() {
@@ -4173,8 +4151,7 @@ body {
         if (state.faceFound === true) {
             var saved = state.saving
                 ? '<p class="nz-note nz-saved">بيتحفظ في السجلات...</p>'
-                : (state.saved ? '<p class="nz-note nz-saved">اتحفظ في سجل المسوحات على الجهاز.</p>'
-                    : (state.declined ? '<p class="nz-note nz-declined">مش متحفظ ومش مرفوع، لأنك رفضت حفظ الصورة. النتيجة ظاهرة عادي.</p>' : ''));
+                : (state.saved ? '<p class="nz-note nz-saved">اتحفظ في سجل المسوحات على الجهاز.</p>' : '');
             var labelBox = state.saved
                 ? '<label class="nz-labelbox"><span>تسمية اختيارية للمسح</span>' +
                   '<input type="text" id="nz-label" class="nz-labelinput" maxlength="80" ' +
@@ -4231,8 +4208,8 @@ body {
     function render() {
         root.innerHTML = banner() + inputs() +
             (state.screen === 'home' ? homeView() :
-                state.screen === 'live' ? liveView() :
-                state.screen === 'report' ? reportView() : resultView());
+                state.screen === 'live' ? liveView() : resultView()) +
+            legalNote();
 
         root.querySelector('#nz-gal').addEventListener('change', onPick);
         root.querySelector('#nz-cam').addEventListener('change', onPick);
@@ -4258,8 +4235,6 @@ body {
                 else if (act === 'export') exportScans();
                 else if (act === 'redo') redoStep();
                 else if (act === 'manual') captureStep(true);
-                else if (act === 'consent-yes') submitConsent(true);
-                else if (act === 'consent-no') submitConsent(false);
                 else if (act === 'cancel') cancelSession();
                 else if (act === 'home') { stopCamera(); state.screen = 'home'; state.camState = 'idle'; render(); refreshCount(); }
                 else if (act === 'retry') loadModel();
