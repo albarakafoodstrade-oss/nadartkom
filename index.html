@@ -900,6 +900,75 @@ body {
     font-variant-numeric: tabular-nums;
 }
 
+/* ---------- self-report ---------- */
+
+.nz-title-sm { font-size: 26px; }
+.nz-lede-sm { font-size: 14.5px; margin-bottom: 22px; }
+
+.nz-qlist {
+    margin: 0 0 24px;
+    padding: 0;
+    list-style: none;
+}
+
+.nz-qrow {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--nz-line);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.nz-qrow:last-child { border-bottom: 0; }
+
+.nz-qtext {
+    font-size: 15.5px;
+    line-height: 1.6;
+}
+
+.nz-chips {
+    display: flex;
+    gap: 8px;
+}
+
+.nz-chip {
+    flex: 1;
+    padding: 9px 4px;
+    border-radius: 12px;
+    border: 1px solid var(--nz-line);
+    background: var(--nz-card);
+    font-family: inherit;
+    font-size: 14px;
+    color: var(--nz-muted);
+    cursor: pointer;
+}
+
+.nz-chip-on {
+    background: var(--nz-accent-soft);
+    border-color: #e0c3b7;
+    color: var(--nz-accent);
+    font-weight: 600;
+}
+
+.nz-consent {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 6px;
+}
+
+.nz-consenttext {
+    margin: 0 0 4px;
+    font-size: 13px;
+    line-height: 1.8;
+    color: var(--nz-muted);
+}
+
+.nz-declined {
+    color: #8a5a2a;
+    margin-top: 14px;
+}
+
 </style>
 </head>
 <body>
@@ -969,6 +1038,10 @@ body {
         work: null,
         scores: null,
         compare: null,
+        pending: null,
+        report: {},
+        consent: null,
+        declined: false,
         pts: null,
         frameW: 0,
         frameH: 0,
@@ -2217,38 +2290,29 @@ body {
             if (prev && base.conditions) state.compare = compareScans(prev, base.conditions);
         } catch (e) { state.compare = null; }
         render();
-
-        state.saving = true;
-        render();
-        try {
-            await saveScan({
-                bytes: null,
-                mime: 'image/jpeg',
-                width: front.work.width,
-                height: front.work.height,
-                mirrored: true,
-                source: 'live',
-                hit: { pts: front.pts, box: front.box, score: front.score },
-                regions: state.regions,
-                scores: base,
-                frames: session.frames.map(function (f) {
-                    return {
-                        step: f.step,
-                        blob: f.blob,
-                        width: f.work.width,
-                        height: f.work.height,
-                        pts: f.pts,
-                        box: f.box
-                    };
-                }),
-                frontBlob: front.blob
-            });
-            state.saved = true;
-        } catch (e) {
-            state.saved = false;
-        }
-        state.saving = false;
-        render();
+        goReport({
+            bytes: null,
+            mime: 'image/jpeg',
+            width: front.work.width,
+            height: front.work.height,
+            mirrored: true,
+            source: 'live',
+            hit: { pts: front.pts, box: front.box, score: front.score },
+            regions: state.regions,
+            scores: base,
+            frames: session.frames.map(function (f) {
+                return {
+                    step: f.step,
+                    blob: f.blob,
+                    width: f.work.width,
+                    height: f.work.height,
+                    pts: f.pts,
+                    box: f.box,
+                    manual: !!f.manual
+                };
+            }),
+            frontBlob: front.blob
+        });
     }
 
     /* ---------- cosmetic indices from the captured pixels ----------
@@ -2685,6 +2749,58 @@ body {
 
     /* ---------- run ---------- */
 
+
+    /* ---------- self-report and consent, after the analysis, before any save ---------- */
+
+    function goReport(pending) {
+        state.pending = pending;
+        state.declined = false;
+        state.saved = false;
+        state.saving = false;
+        state.screen = 'report';
+        render();
+    }
+
+    async function submitConsent(granted) {
+        var p = state.pending;
+        state.consent = granted;
+        state.screen = 'result';
+        if (!granted || !p) {
+            state.declined = !granted;
+            state.saved = false;
+            state.saving = false;
+            state.pending = null;
+            render();
+            return;
+        }
+        state.saving = true;
+        render();
+        try {
+            await saveScan({
+                bytes: p.bytes,
+                mime: p.mime,
+                width: p.width,
+                height: p.height,
+                mirrored: p.mirrored,
+                source: p.source,
+                hit: p.hit,
+                regions: p.regions,
+                scores: p.scores,
+                frames: p.frames,
+                frontBlob: p.frontBlob,
+                consent: { granted: true, at: new Date().toISOString() },
+                reported: null,
+                expert_label: null
+            });
+            state.saved = true;
+        } catch (e) {
+            state.saved = false;
+        }
+        state.saving = false;
+        state.pending = null;
+        render();
+    }
+
     async function inputBytes(input) {
         if (typeof input === 'string') {
             return { bytes: dataUrlToBytes(input), mime: input.slice(5, input.indexOf(';')) || 'image/jpeg' };
@@ -2762,27 +2878,20 @@ body {
             state.pts = hit.pts;
             render();
 
-            state.saving = true;
-            render();
-            try {
-                var src = await inputBytes(input);
-                await saveScan({
-                    bytes: src.bytes,
-                    mime: src.mime,
-                    width: work.width,
-                    height: work.height,
-                    mirrored: !!opts.mirrored,
-                    source: state.source,
-                    hit: hit,
-                    regions: boxes,
-                    scores: scores
-                });
-                state.saved = true;
-            } catch (e) {
-                state.saved = false;
-            }
-            state.saving = false;
-            if (state.screen === 'result') render();
+            var src = await inputBytes(input);
+            goReport({
+                bytes: src.bytes,
+                mime: src.mime,
+                width: work.width,
+                height: work.height,
+                mirrored: !!opts.mirrored,
+                source: state.source,
+                hit: hit,
+                regions: boxes,
+                scores: scores,
+                frames: null,
+                frontBlob: null
+            });
             return;
         } catch (err) {
             state.busy = false;
@@ -3375,6 +3484,9 @@ body {
                 return { id: r.id, label: r.label, x: round(n.x), y: round(n.y), w: round(n.w), h: round(n.h), visible: !!r.visible };
             }),
             scores: o.scores || null,
+            consent: o.consent || { granted: false, at: null },
+            reported: o.reported || null,
+            expert_label: o.expert_label === undefined ? null : o.expert_label,
             conditions: (o.scores && o.scores.conditions) || null,
             routine: (o.scores && o.scores.routine) || null,
             device_id: await deviceId(),
@@ -3480,6 +3592,7 @@ body {
                the row with the path the bucket returned. No upsert header,
                because the anon policy allows insert only. */
             save: async function (rec) {
+                if (!rec.consent || !rec.consent.granted) throw new Error('no consent');
                 var base = SYNC.supabaseUrl.replace(/\/$/, '');
                 var id = rec.remote_id || Storage.remote.uuid();
                 if (!rec.remote_id) {
@@ -3540,8 +3653,16 @@ body {
                         overall_weighting: sc.overall_weighting,
                         regions: sc.regions.map(function (r) {
                             return { id: r.id, label: r.label, index: r.index, band: r.band, driver: r.driver, metrics: r.metrics };
-                        })
-                    } : { overall: null, regions: [] },
+                        }),
+                        reported: rec.reported || null,
+                        consent: rec.consent || null,
+                        expert_label: rec.expert_label || null
+                    } : {
+                        overall: null, regions: [],
+                        reported: rec.reported || null,
+                        consent: rec.consent || null,
+                        expert_label: rec.expert_label || null
+                    },
                     label: rec.label || '',
                     device_note: 'app ' + rec.app_version + '; ' + rec.source + (rec.mirrored ? '; mirrored' : '') +
                         '; frame ' + rec.frame_w + 'x' + rec.frame_h + '; analysed ' + rec.analysed_w + 'x' + rec.analysed_h +
@@ -3736,6 +3857,9 @@ body {
             metric_weights: METRIC_WEIGHTS,
             score_bands: BANDS.map(function (b) { return { key: b.key, label: b.label, min: b.min }; }),
             score_method: 'relative to the same face in the same frame; overall is the mean of the region indices weighted by region area',
+            measured_keys: ['scores', 'conditions', 'regions', 'face', 'measurements'],
+            reported_keys: ['reported', 'label', 'expert_label'],
+            labels_note: 'measured = computed by the app from the pixels, never a label. reported and label are empty here: the customer is never asked anything. expert_label is reserved for a specialist reviewing a sample later. Never train on measured values as ground truth.',
             classes: [],
             classes_note: 'seven cosmetic classes not implemented; scores are pixel-derived cosmetic indices, not disease classes',
             records: recs.map(function (r) {
@@ -3760,6 +3884,9 @@ body {
                     regions: r.regions,
                     scores: r.scores || null,
                     conditions: r.conditions || null,
+                    consent: r.consent || null,
+                    reported: r.reported || null,
+                    expert_label: r.expert_label === undefined ? null : r.expert_label,
                     frame_steps: r.frame_steps || [],
                     manual_frames: r.manual_frames || [],
                     frames: (r.frames || []).map(function (f) {
@@ -4008,6 +4135,21 @@ body {
             '<p class="nz-note nz-foot">اقتراحات عامة من القراءة دي، مفيش وعد بنتيجة.</p></section>';
     }
 
+
+    /* No questions are asked of the customer. The only thing on this screen is
+       the consent line: the scan works either way, but nothing is kept or
+       uploaded without a yes. Labels come later from a specialist. */
+    function reportView() {
+        return '<main class="nz-screen nz-report">' +
+            '<p class="nz-kicker">قبل ما نحفظ</p>' +
+            '<h1 class="nz-title nz-title-sm">حفظ الصورة</h1>' +
+            '<div class="nz-consent">' +
+            '<p class="nz-consenttext">الصورة ممكن تتحفظ عندنا لتحسين التحليل. لو مش موافق، النتيجة هتظهر عادي بس الصورة مش هتتحفظ ولا هتترفع.</p>' +
+            '<button type="button" class="nz-btn nz-primary" data-act="consent-yes">أوافق، احفظ المسح</button>' +
+            '<button type="button" class="nz-btn nz-quiet" data-act="consent-no">لا شكرًا، اعرض النتيجة بس</button>' +
+            '</div></main>';
+    }
+
     function resultView() {
         var failure = '';
         if (state.failure) {
@@ -4031,7 +4173,8 @@ body {
         if (state.faceFound === true) {
             var saved = state.saving
                 ? '<p class="nz-note nz-saved">بيتحفظ في السجلات...</p>'
-                : (state.saved ? '<p class="nz-note nz-saved">اتحفظ في سجل المسوحات على الجهاز.</p>' : '');
+                : (state.saved ? '<p class="nz-note nz-saved">اتحفظ في سجل المسوحات على الجهاز.</p>'
+                    : (state.declined ? '<p class="nz-note nz-declined">مش متحفظ ومش مرفوع، لأنك رفضت حفظ الصورة. النتيجة ظاهرة عادي.</p>' : ''));
             var labelBox = state.saved
                 ? '<label class="nz-labelbox"><span>تسمية اختيارية للمسح</span>' +
                   '<input type="text" id="nz-label" class="nz-labelinput" maxlength="80" ' +
@@ -4087,7 +4230,9 @@ body {
 
     function render() {
         root.innerHTML = banner() + inputs() +
-            (state.screen === 'home' ? homeView() : state.screen === 'live' ? liveView() : resultView());
+            (state.screen === 'home' ? homeView() :
+                state.screen === 'live' ? liveView() :
+                state.screen === 'report' ? reportView() : resultView());
 
         root.querySelector('#nz-gal').addEventListener('change', onPick);
         root.querySelector('#nz-cam').addEventListener('change', onPick);
@@ -4113,6 +4258,8 @@ body {
                 else if (act === 'export') exportScans();
                 else if (act === 'redo') redoStep();
                 else if (act === 'manual') captureStep(true);
+                else if (act === 'consent-yes') submitConsent(true);
+                else if (act === 'consent-no') submitConsent(false);
                 else if (act === 'cancel') cancelSession();
                 else if (act === 'home') { stopCamera(); state.screen = 'home'; state.camState = 'idle'; render(); refreshCount(); }
                 else if (act === 'retry') loadModel();
