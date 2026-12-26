@@ -460,6 +460,20 @@ body {
     text-align: center;
 }
 
+.nz-sr {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+    opacity: 0 !important;
+    pointer-events: none;
+}
+
 </style>
 </head>
 <body>
@@ -808,8 +822,10 @@ body {
     function render() {
         root.innerHTML =
             '<div class="nz-banner"><span class="nz-dot"></span>نسخة تجريبية للاختبار الداخلي، مش تشخيص</div>' +
-            '<input type="file" accept="image/*" capture="user" class="nz-sr" id="nz-cam">' +
-            '<input type="file" accept="image/*" class="nz-sr" id="nz-gal">' +
+            '<input type="file" accept="image/*" capture="user" id="nz-cam" aria-hidden="true" tabindex="-1"' +
+            ' style="position:absolute;top:0;left:0;width:1px;height:1px;opacity:0;overflow:hidden;clip-path:inset(50%);border:0;padding:0;margin:0;">' +
+            '<input type="file" accept="image/*" id="nz-gal" aria-hidden="true" tabindex="-1"' +
+            ' style="position:absolute;top:0;left:0;width:1px;height:1px;opacity:0;overflow:hidden;clip-path:inset(50%);border:0;padding:0;margin:0;">' +
             (state.screen === 'home' ? homeView() : resultView());
 
         root.querySelector('#nz-cam').addEventListener('change', onPick);
