@@ -771,6 +771,62 @@ body {
     color: var(--nz-muted);
 }
 
+/* ---------- guided session ---------- */
+
+.nz-stephead {
+    padding: 2px 2px 10px;
+}
+
+.nz-stepnow {
+    font-size: 12.5px;
+    color: var(--nz-muted);
+    margin-bottom: 8px;
+}
+
+.nz-stepdots {
+    display: flex;
+    gap: 6px;
+    direction: ltr;
+    justify-content: flex-start;
+}
+
+.nz-stepdot {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 600;
+    background: #f1ece5;
+    color: var(--nz-muted);
+    border: 1px solid var(--nz-line);
+}
+
+.nz-stepactive {
+    background: var(--nz-accent-soft);
+    color: var(--nz-accent);
+    border-color: #e0c3b7;
+}
+
+.nz-stepdone {
+    background: #e9f3e6;
+    color: #3f6b34;
+    border-color: #cfe2c6;
+}
+
+.nz-sessionbtns {
+    display: flex;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.nz-frames {
+    margin-top: 10px;
+    line-height: 1.9;
+}
+
 </style>
 </head>
 <body>
@@ -1395,6 +1451,23 @@ body {
     var GRADE_LABELS = { none: 'لا يوجد', mild: 'بسيط', moderate: 'متوسط', clear: 'واضح' };
     var UNREADABLE = 'غير مقروء';
 
+    var COND_THRESHOLDS = {
+        breakouts: [1, 5, 10],
+        pigmentation: [2, 6, 12],
+        dark_circles: [2.0, 4.5, 7.0],
+        lines: [2.6, 3.4, 4.4],
+        pores: [1.1, 1.5, 2.1],
+        oiliness: [1.1, 1.6, 2.4],
+        redness: [1.5, 3.2, 5.2],
+        evenness: [5.5, 9, 14]
+    };
+
+    function gradeFor(id, v) {
+        var t = COND_THRESHOLDS[id];
+        if (!t) return null;
+        return gradeBy(v, t[0], t[1], t[2]);
+    }
+
     function gradeBy(v, t1, t2, t3) {
         if (!(v === v)) return null;
         if (v < t1) return 0;
@@ -1498,7 +1571,7 @@ body {
             res.dark_circles = {
                 measure: round2(dark),
                 unit: 'فرق الإضاءة عن الخد',
-                grade: gradeBy(dark, 2.0, 4.5, 7.0)
+                grade: gradeFor('dark_circles', dark)
             };
         }
 
@@ -1507,7 +1580,7 @@ body {
         res.redness = {
             measure: round2(red),
             unit: 'زيادة الاحمرار عن متوسط الوش',
-            grade: gradeBy(red, 1.5, 3.2, 5.2)
+            grade: gradeFor('redness', red)
         };
 
         /* 3. tone evenness: how far the region means sit from the face mean */
@@ -1515,7 +1588,7 @@ body {
         res.evenness = {
             measure: round2(cvL),
             unit: 'تفاوت اللون بين مناطق الوش',
-            grade: gradeBy(cvL, 5.5, 9, 14)
+            grade: gradeFor('evenness', cvL)
         };
 
         /* 4. oiliness: shine on the T-zone against the cheeks */
@@ -1534,7 +1607,7 @@ body {
             res.oiliness = {
                 measure: round2(oil),
                 unit: 'لمعة المنطقة الوسطى مقابل الخدود',
-                grade: gradeBy(oil, 1.1, 1.6, 2.4)
+                grade: gradeFor('oiliness', oil)
             };
         }
 
@@ -1552,7 +1625,7 @@ body {
                 res.pores = {
                     measure: round2(poreRatio),
                     unit: 'خشونة الأنف مقابل الجبهة',
-                    grade: gradeBy(poreRatio, 1.1, 1.5, 2.1)
+                    grade: gradeFor('pores', poreRatio)
                 };
             } else {
                 res.pores = { grade: null, unreadable: 'الصورة مش واضحة كفاية للمسام' };
@@ -1606,7 +1679,7 @@ body {
                     measure: round2(lineRatio),
                     unit: 'خطوط مقابل خد أملس',
                     ridges: ridges,
-                    grade: faceW > 140 ? gradeBy(lineRatio + ridges * 0.08, 2.6, 3.4, 4.4) : null,
+                    grade: faceW > 140 ? gradeFor('lines', lineRatio + ridges * 0.08) : null,
                     unreadable: faceW > 140 ? null : 'الصورة مش واضحة كفاية للخطوط'
                 };
             }
@@ -1653,13 +1726,13 @@ body {
                 measure: patches,
                 unit: 'بقع متجمعة',
                 spots: spots,
-                grade: gradeBy(patches, 2, 6, 12)
+                grade: gradeFor('pigmentation', patches)
             };
             res.breakouts = {
                 measure: spots,
                 unit: 'نقط صغيرة داكنة',
                 patches: patches,
-                grade: gradeBy(spots, 1, 5, 10)
+                grade: gradeFor('breakouts', spots)
             };
         }
 
@@ -1740,6 +1813,347 @@ body {
             var text = d < 0 ? 'اتحسن' : d === 0 ? 'زي ما هو' : 'زاد شوية';
             return { id: c.id, label: c.label, change: d, text: text, before: b.grade_label };
         });
+    }
+
+    /* ---------- guided five-step scan ----------
+       A scan is a session, not a snapshot. Each step has its own instruction,
+       its own validation, and only advances when the pose is actually right. */
+
+    var STEPS = [
+        { id: 'light', label: 'النور', hint: 'قف قصاد نور طبيعي، من غير لمبة ورا ودّك' },
+        { id: 'frontal', label: 'وش قصاد الكاميرا', hint: 'خلّي وشك في النص وبص للكاميرا' },
+        { id: 'right', label: 'بص يمين', hint: 'لف وشك ناحية يمينك من غير ما تلف جسمك' },
+        { id: 'left', label: 'بص شمال', hint: 'لف وشك ناحية شمالك من غير ما تلف جسمك' },
+        { id: 'close', label: 'قرّب', hint: 'قرّب الموبايل من الخد والأنف' }
+    ];
+
+    var session = {
+        active: false,
+        step: 0,
+        hold: 0,
+        progress: 0,
+        frames: [],
+        redo: false,
+        error: ''
+    };
+
+    function stepById(id) {
+        for (var i = 0; i < STEPS.length; i++) if (STEPS[i].id === id) return STEPS[i];
+        return null;
+    }
+
+    function eyeAspect(pts) {
+        function ear(a, b, c, d, e, f) {
+            var v1 = Math.hypot(pts[b].x - pts[f].x, pts[b].y - pts[f].y);
+            var v2 = Math.hypot(pts[c].x - pts[e].x, pts[c].y - pts[e].y);
+            var h = Math.hypot(pts[a].x - pts[d].x, pts[a].y - pts[d].y);
+            if (h < 1) return 1;
+            return (v1 + v2) / (2 * h);
+        }
+        return (ear(36, 37, 38, 39, 40, 41) + ear(42, 43, 44, 45, 46, 47)) / 2;
+    }
+
+    function yawOf(box, pts) {
+        var eyeL = { x: (pts[36].x + pts[39].x) / 2, y: (pts[36].y + pts[39].y) / 2 };
+        var eyeR = { x: (pts[42].x + pts[45].x) / 2, y: (pts[42].y + pts[45].y) / 2 };
+        return (pts[30].x - (eyeL.x + eyeR.x) / 2) / Math.max(1, box.width);
+    }
+
+    function sideLuma(ctx) {
+        var d = ctx.luma;
+        if (!d) return null;
+        var half = Math.floor(d.w / 2);
+        var l = 0, r = 0, nl = 0, nr = 0;
+        for (var y = 0; y < d.h; y += 2) {
+            for (var x = 0; x < d.w; x += 2) {
+                var v = d.data[(y * d.w + x) * 4];
+                if (x < half) { l += v; nl++; } else { r += v; nr++; }
+            }
+        }
+        if (!nl || !nr) return null;
+        return { left: l / nl, right: r / nr };
+    }
+
+    /* what is still wrong with the current step, and whether it is ready */
+    function stepCheck(step, ctx) {
+        var bad = function (text) { return { ok: false, text: text }; };
+        var good = function (text) { return { ok: true, text: text || 'تمام، ثبّت كده' }; };
+
+        if (step === 'light') {
+            if (!ctx.stats) return bad('قف قصاد النور');
+            if (ctx.stats.luma < 52) return bad('النور قليل، قف قصاد نور');
+            var sl = sideLuma(ctx);
+            if (sl && Math.abs(sl.left - sl.right) > 20) return bad('في ناحية أغمق من التانية، لف ناحية النور');
+            return good('النور تمام');
+        }
+
+        if (!ctx.box || !ctx.pts || ctx.pts.length !== 68) return bad('حط وشك في الكادر');
+        var bw = ctx.box.width / ctx.W;
+        var bh = ctx.box.height / ctx.H;
+        var cx = (ctx.box.x + ctx.box.width / 2) / ctx.W;
+        var cy = (ctx.box.y + ctx.box.height / 2) / ctx.H;
+        if (ctx.stats && ctx.stats.luma < 48) return bad('النور قليل، قف قصاد نور');
+        if (ctx.stats && ctx.stats.grad < 4.5) return bad('ثبّت الموبايل');
+
+        if (step === 'close') {
+            if (bw < 0.68) return bad('قرّب الموبايل أكتر');
+            if (bw > 0.98) return bad('بعّد شوية');
+            if (Math.abs(cx - 0.5) > 0.18) return bad('خلّي الخد والأنف في النص');
+            return good();
+        }
+
+        if (bw < 0.30) return bad('قرّب الموبايل');
+        if (bw > 0.78 || bh > 0.94) return bad('بعّد الموبايل شوية');
+        if (ctx.box.x < ctx.W * 0.015 || ctx.box.y < ctx.H * 0.015 ||
+            ctx.box.x + ctx.box.width > ctx.W * 0.985 || ctx.box.y + ctx.box.height > ctx.H * 0.985) {
+            return bad('بعّد الموبايل شوية');
+        }
+
+        var yaw = yawOf(ctx.box, ctx.pts);
+        var ear = eyeAspect(ctx.pts);
+
+        if (step === 'frontal') {
+            if (Math.abs(cx - 0.5) > 0.10) return bad(cx < 0.5 ? 'حرّك وشك ناحية اليمين' : 'حرّك وشك ناحية الشمال');
+            if (yaw > 0.07) return bad('لف وشك شمال شوية');
+            if (yaw < -0.07) return bad('لف وشك يمين شوية');
+            if (ear < 0.17) return bad('افتح عينيك');
+            return good();
+        }
+        if (step === 'right') {
+            if (yaw < 0.10) return bad('لف وشك ناحية يمينك أكتر');
+            if (yaw > 0.34) return bad('لف أقل شوية، مش للآخر');
+            return good();
+        }
+        if (step === 'left') {
+            if (yaw > -0.10) return bad('لف وشك ناحية شمالك أكتر');
+            if (yaw < -0.34) return bad('لف أقل شوية، مش للآخر');
+            return good();
+        }
+        return bad('حط وشك في الكادر');
+    }
+
+    function startSession() {
+        session.active = true;
+        session.step = 0;
+        session.hold = 0;
+        session.progress = 0;
+        session.frames = [];
+        session.error = '';
+        state.sessionStep = 0;
+        state.sessionFrames = [];
+    }
+
+    function redoStep() {
+        if (!session.active) return;
+        session.hold = 0;
+        session.progress = 0;
+        /* the frame for this step, if one was already taken, is dropped */
+        session.frames = session.frames.filter(function (f) { return f.step !== STEPS[session.step].id; });
+        state.sessionFrames = session.frames.map(function (f) { return f.step; });
+        setRing(0);
+        renderSessionHeader();
+    }
+
+    function cancelSession() {
+        session.active = false;
+        stopCamera();
+        state.screen = 'home';
+        render();
+    }
+
+    function renderSessionHeader() {
+        var h = document.getElementById('nz-stephead');
+        if (!h) return;
+        var s = STEPS[session.step];
+        var done = {};
+        session.frames.forEach(function (f) { done[f.step] = true; });
+        h.innerHTML = '<div class="nz-stepnow">الخطوة ' + (session.step + 1) + ' من ' + STEPS.length +
+            ' · باقي ' + Math.max(0, STEPS.length - session.step - 1) + '</div>' +
+            '<div class="nz-stepdots">' +
+            STEPS.map(function (st, i) {
+                var cls = 'nz-stepdot';
+                if (done[st.id]) cls += ' nz-stepdone';
+                else if (i === session.step) cls += ' nz-stepactive';
+                return '<span class="' + cls + '" title="' + esc(st.label) + '">' +
+                    (done[st.id] ? '✓' : (i + 1)) + '</span>';
+            }).join('') + '</div>';
+    }
+
+    /* ---------- capture and advance ---------- */
+
+    async function captureStep() {
+        if (!session.active) return;
+        var s = STEPS[session.step];
+        session.hold = 0;
+        session.progress = 0;
+        setRing(0);
+        live.busy = true;
+        live.paused = true;
+
+        if (s.id === 'light') {
+            session.step++;
+            live.paused = false;
+            live.busy = false;
+            if (session.step >= STEPS.length) finishSession();
+            else { renderSessionHeader(); setGuide(STEPS[session.step].hint, 'wait'); }
+            return;
+        }
+
+        var v = live.video;
+        var c = document.createElement('canvas');
+        c.width = v.videoWidth;
+        c.height = v.videoHeight;
+        var x = c.getContext('2d');
+        x.setTransform(-1, 0, 0, 1, c.width, 0);
+        x.drawImage(v, 0, 0);
+        var blob = await new Promise(function (r) { c.toBlob(r, 'image/jpeg', 0.92); });
+        if (!blob) {
+            session.error = 'الصورة مش اتاخدت، جرّب تاني';
+            live.paused = false;
+            live.busy = false;
+            return;
+        }
+
+        try {
+            var work = await prepare(blob);
+            var hit = await detectFace(work, false);
+            if (!hit) throw new Error('الوش مش اتقري في اللقطة دي');
+            session.frames = session.frames.filter(function (f) { return f.step !== s.id; });
+            session.frames.push({ step: s.id, blob: blob, work: work, pts: hit.pts, box: hit.box, score: hit.score });
+            state.sessionFrames = session.frames.map(function (f) { return f.step; });
+            session.step++;
+            session.error = '';
+            if (session.step >= STEPS.length) {
+                live.paused = false;
+                live.busy = false;
+                finishSession();
+                return;
+            }
+            renderSessionHeader();
+            setGuide(STEPS[session.step].hint, 'wait');
+        } catch (e) {
+            session.error = String((e && e.message) || e);
+            session.hold = 0;
+            setGuide('مش واضحة، جرّب تاني', 'wait');
+        }
+        live.paused = false;
+        live.busy = false;
+    }
+
+    /* ---------- end of session ---------- */
+
+    function scoreFrame(f) {
+        try {
+            var regions = buildRegions(f.pts, f.work.width, f.work.height);
+            return analyseSkin(f.work, regions, f.box, f.pts);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function mergeConditions(frames) {
+        var by = {};
+        frames.forEach(function (f) { by[f.step] = f; });
+        var scored = {};
+        frames.forEach(function (f) { scored[f.step] = scoreFrame(f); });
+
+        var front = scored.frontal;
+        if (!front) return null;
+        var conds = front.conditions.map(function (c) { return { id: c.id, label: c.label, grade: c.grade, grade_label: c.grade_label, measure: c.measure, unit: c.unit, unreadable: c.unreadable }; });
+        var sources = {};
+        conds.forEach(function (c) { sources[c.id] = ['frontal']; });
+
+        function replace(id, frameScores, steps, how) {
+            var vals = frameScores.filter(function (s) { return s && s.conditions; })
+                .map(function (s) {
+                    var f = s.conditions.filter(function (c) { return c.id === id; })[0];
+                    return f && f.grade !== null ? f.measure : null;
+                }).filter(function (v) { return v !== null; });
+            var idx = -1;
+            for (var i = 0; i < conds.length; i++) if (conds[i].id === id) idx = i;
+            if (idx < 0) return;
+            if (!vals.length) {
+                conds[idx].grade = null;
+                conds[idx].grade_label = UNREADABLE;
+                conds[idx].unreadable = how;
+                return;
+            }
+            var avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
+            var g = gradeFor(id, avg);
+            conds[idx].measure = Math.round(avg * 100) / 100;
+            conds[idx].grade = g;
+            conds[idx].grade_label = GRADE_LABELS[GRADES[g]];
+            conds[idx].unreadable = null;
+            sources[id] = steps;
+        }
+
+        replace('lines', [scored.right, scored.left], ['right', 'left'], 'محتاج لقطتي الوش المايل');
+        replace('pores', [scored.close], ['close'], 'محتاج لقطة القرّب');
+        return { conditions: conds, sources: sources, scored: scored };
+    }
+
+    async function finishSession() {
+        session.active = false;
+        stopCamera();
+        var merged = mergeConditions(session.frames);
+        var front = session.frames.filter(function (f) { return f.step === 'frontal'; })[0];
+        if (!merged || !front) {
+            state.screen = 'home';
+            state.exportMsg = 'المسح مش كامل، جرّب تاني.';
+            render();
+            return;
+        }
+        var base = merged.scored.frontal;
+        base.conditions = merged.conditions;
+        base.sources = merged.sources;
+        base.frames = session.frames.map(function (f) { return f.step; });
+        state.scores = base;
+        state.regions = buildRegions(front.pts, front.work.width, front.work.height);
+        state.work = front.work;
+        state.pts = front.pts;
+        state.faceFound = true;
+        state.failure = '';
+        state.busy = false;
+        state.screen = 'result';
+        state.source = 'live';
+        state.compare = null;
+        try {
+            var prev = await previousScan();
+            if (prev && base.conditions) state.compare = compareScans(prev, base.conditions);
+        } catch (e) { state.compare = null; }
+        render();
+
+        state.saving = true;
+        render();
+        try {
+            await saveScan({
+                bytes: null,
+                mime: 'image/jpeg',
+                width: front.work.width,
+                height: front.work.height,
+                mirrored: true,
+                source: 'live',
+                hit: { pts: front.pts, box: front.box, score: front.score },
+                regions: state.regions,
+                scores: base,
+                frames: session.frames.map(function (f) {
+                    return {
+                        step: f.step,
+                        blob: f.blob,
+                        width: f.work.width,
+                        height: f.work.height,
+                        pts: f.pts,
+                        box: f.box
+                    };
+                }),
+                frontBlob: front.blob
+            });
+            state.saved = true;
+        } catch (e) {
+            state.saved = false;
+        }
+        state.saving = false;
+        render();
     }
 
     /* ---------- cosmetic indices from the captured pixels ----------
@@ -2225,6 +2639,20 @@ body {
             var boxes = buildRegions(hit.pts, work.width, work.height);
             var scores = null;
             try { scores = analyseSkin(work, boxes, hit.box, hit.pts); } catch (e) { scores = null; state.condError = 'ANALYSE: ' + ((e && e.stack) || e); }
+            /* a single uploaded photo cannot feed the readings that need the
+               turned and close frames, so those are reported as unreadable */
+            if (scores && opts.source !== 'live') {
+                scores.conditions.forEach(function (c) {
+                    if (c.id === 'lines' || c.id === 'pores') {
+                        c.grade = null;
+                        c.grade_label = UNREADABLE;
+                        c.unreadable = 'محتاج المسح الكامل بخمس لقطات';
+                    }
+                });
+                scores.sources = {};
+                scores.conditions.forEach(function (c) { scores.sources[c.id] = ['frontal']; });
+                scores.frames = ['frontal'];
+            }
             state.scores = scores;
             state.compare = null;
             try {
@@ -2283,7 +2711,8 @@ body {
         dc: null,
         lastT: 0,
         misses: 0,
-        noFaceSince: 0
+        noFaceSince: 0,
+        paused: false
     };
 
     var LIVE_W = 256;
@@ -2394,7 +2823,9 @@ body {
         live.goodSince = 0;
         live.progress = 0;
         live.lastT = 0;
-        setGuide('حط وشك في الكادر', 'wait');
+        startSession();
+        renderSessionHeader();
+        setGuide(STEPS[0].hint, 'wait');
         setRing(0);
         live.raf = requestAnimationFrame(tick);
     }
@@ -2420,7 +2851,7 @@ body {
     function tick(now) {
         if (!live.running) return;
         live.raf = requestAnimationFrame(tick);
-        if (live.busy) return;
+        if (live.busy || live.paused) return;
         var v = live.video;
         if (!v || !v.videoWidth) return;
         if (now - live.lastT < 55) return;
@@ -2451,6 +2882,22 @@ body {
             }
         }
         return { luma: n ? sum / n : 0, grad: n ? grad / n : 0 };
+    }
+
+    function lumaGradOf(d) {
+        var sum = 0, grad = 0, n = 0;
+        for (var y = 1; y < d.height - 1; y += 2) {
+            for (var x = 1; x < d.width - 1; x += 2) {
+                var i = (y * d.width + x) * 4;
+                var l = 0.299 * d.data[i] + 0.587 * d.data[i + 1] + 0.114 * d.data[i + 2];
+                var i2 = (y * d.width + x + 2) * 4;
+                var l2 = 0.299 * d.data[i2] + 0.587 * d.data[i2 + 1] + 0.114 * d.data[i2 + 2];
+                sum += l;
+                grad += Math.abs(l2 - l);
+                n++;
+            }
+        }
+        return n ? { luma: sum / n, grad: grad / n } : null;
     }
 
     /* what the customer should do next, from measurements only */
@@ -2567,6 +3014,38 @@ body {
         var pts = res && res.landmarks ? res.landmarks.positions.map(function (p) { return { x: p.x, y: p.y }; }) : null;
         var box = res ? res.detection.box : null;
         var stats = box ? boxStats(ctx, box, dw, dh) : null;
+
+        /* a guided session: only the current step matters, and it only
+           advances when its own check passes */
+        if (session.active) {
+            var step = STEPS[session.step].id;
+            var frameData = null, frameStats = null;
+            if (step === 'light') {
+                try {
+                    frameData = ctx.getImageData(0, 0, dw, dh);
+                    frameStats = lumaGradOf(frameData);
+                } catch (e) { frameData = null; }
+            }
+            drawOverlay(live.overlay, box, pts, dw, dh);
+            var chk = stepCheck(step, {
+                box: box, pts: pts, W: dw, H: dh,
+                stats: step === 'light' ? frameStats : stats,
+                luma: frameData
+            });
+            setGuide(chk.text, chk.ok ? 'good' : 'wait');
+            var need = step === 'light' ? 700 : STABLE_MS;
+            if (chk.ok) {
+                session.hold += dt;
+                session.progress = Math.min(1, session.hold / need);
+            } else {
+                session.hold = 0;
+                session.progress = 0;
+            }
+            setRing(session.progress);
+            live.busy = false;
+            if (session.progress >= 1) captureStep();
+            return;
+        }
         var g;
         if (box && pts && pts.length === 68) {
             live.noFaceSince = 0;
@@ -2734,7 +3213,13 @@ body {
             source: o.source || 'upload',
             mirrored: !!o.mirrored,
             label: state.label || '',
-            image: o.bytes ? new Blob([o.bytes], { type: o.mime || 'image/jpeg' }) : null,
+            image: o.frontBlob
+                ? new Blob([o.frontBlob], { type: 'image/jpeg' })
+                : (o.bytes ? new Blob([o.bytes], { type: o.mime || 'image/jpeg' }) : null),
+            frames: (o.frames || []).map(function (f) {
+                return { step: f.step, image: f.blob, width: f.width, height: f.height, box: f.box };
+            }),
+            frame_steps: (o.frames || []).map(function (f) { return f.step; }),
             image_mime: o.mime || 'image/jpeg',
             frame_w: state.frameW || W,
             frame_h: state.frameH || H,
@@ -2899,7 +3384,11 @@ body {
                         version: METRICS_VERSION,
                         weights: METRIC_WEIGHTS,
                         face_baseline: sc ? sc.face_baseline : null,
-                        regions: raw
+                        regions: raw,
+                        frames: (rec.frames || []).map(function (f) {
+                            return { step: f.step, width: f.width, height: f.height };
+                        }),
+                        frame_steps: rec.frame_steps || []
                     },
                     result: sc ? {
                         overall: sc.overall,
@@ -3128,6 +3617,15 @@ body {
                     regions: r.regions,
                     scores: r.scores || null,
                     conditions: r.conditions || null,
+                    frame_steps: r.frame_steps || [],
+                    frames: (r.frames || []).map(function (f) {
+                        return {
+                            step: f.step,
+                            image: 'frames/' + r.id + '-' + f.step + '.jpg',
+                            width: f.width,
+                            height: f.height
+                        };
+                    }),
                     routine: r.routine || null,
                     device_id: r.device_id || null,
                     result: {
@@ -3161,6 +3659,11 @@ body {
                 if (r.image) {
                     files.push({ name: 'images/' + r.id + '.' + extFor(r.image_mime), blob: r.image });
                 }
+                (r.frames || []).forEach(function (f) {
+                    if (f.image && f.step !== 'frontal') {
+                        files.push({ name: 'frames/' + r.id + '-' + f.step + '.jpg', blob: f.image });
+                    }
+                });
             });
             var manifest = buildManifest(recs);
             files.push({
@@ -3257,6 +3760,7 @@ body {
                 '</main>';
         }
         return '<main class="nz-screen nz-live">' +
+            '<div class="nz-stephead" id="nz-stephead"></div>' +
             '<div class="nz-videobox">' +
             '<video id="nz-video" class="nz-video" playsinline muted autoplay></video>' +
             '<canvas id="nz-over" class="nz-over"></canvas>' +
@@ -3265,7 +3769,10 @@ body {
             '<div class="nz-guidewrap">' +
             '<div class="nz-ring" id="nz-ring"><span class="nz-ringdot"></span></div>' +
             '<div class="nz-guide nz-guide-wait" id="nz-guide">' + esc(state.guide || 'حط وشك في الكادر') + '</div>' +
-            '</div></main>';
+            '<div class="nz-sessionbtns">' +
+            '<button type="button" class="nz-retry nz-retry-quiet" data-act="redo">إعادة الخطوة</button>' +
+            '<button type="button" class="nz-retry nz-retry-quiet" data-act="cancel">إلغاء المسح</button>' +
+            '</div></div></main>';
     }
 
 
@@ -3292,6 +3799,21 @@ body {
         return ['nz-band-excellent', 'nz-band-good', 'nz-band-fair', 'nz-band-care'][g] || 'nz-band-none';
     }
 
+    function frameNote() {
+        var sc = state.scores;
+        if (!sc || !sc.sources) return '';
+        var names = { frontal: 'لقطة قصاد الكاميرا', right: 'لقطة يمين', left: 'لقطة شمال', close: 'لقطة القرّب' };
+        var parts = [];
+        Object.keys(sc.sources).forEach(function (id) {
+            var steps = sc.sources[id];
+            var label = '';
+            sc.conditions.forEach(function (c) { if (c.id === id) label = c.label; });
+            parts.push(label + ': ' + steps.map(function (s) { return names[s] || s; }).join(' + '));
+        });
+        return '<p class="nz-note nz-frames">القراءة دي من ' + (sc.frames ? sc.frames.length : 1) + ' لقطات:<br>' +
+            esc(parts.join(' · ')) + '</p>';
+    }
+
     function conditionsCard() {
         var sc = state.scores;
         if (!sc || !sc.conditions || !sc.conditions.length) return '';
@@ -3309,7 +3831,8 @@ body {
                     change +
                     '<span class="nz-bandtag ' + gradeClass(c.grade) + '">' + esc(c.grade_label) + '</span></li>';
             }).join('') +
-            '</ul><p class="nz-note nz-foot">' +
+            '</ul>' + frameNote() +
+            '<p class="nz-note nz-foot">' +
             (state.compare ? 'المقارنة مع آخر مسح على نفس الموبايل.' : 'مفيش مسح سابق على الموبايل للمقارنة.') +
             '</p></section>';
     }
@@ -3425,6 +3948,7 @@ body {
         }
 
         paintResult();
+        if (state.screen === 'live' && state.camState === 'live') renderSessionHeader();
 
         root.querySelectorAll('[data-act]').forEach(function (b) {
             b.addEventListener('click', function () {
@@ -3434,6 +3958,8 @@ body {
                 else if (act === 'camfallback') root.querySelector('#nz-cam').click();
                 else if (act === 'camretry') openLive();
                 else if (act === 'export') exportScans();
+                else if (act === 'redo') redoStep();
+                else if (act === 'cancel') cancelSession();
                 else if (act === 'home') { stopCamera(); state.screen = 'home'; state.camState = 'idle'; render(); refreshCount(); }
                 else if (act === 'retry') loadModel();
                 else if (act === 'again') { if (state.lastInput) run(state.lastInput, { deep: true, source: state.source, keepLabel: true }); }
@@ -3469,6 +3995,7 @@ body {
     });
 
     window.__nzDbg = function () { return { guide: state.guide, m: live.metrics, progress: live.progress, screen: state.screen, camState: state.camState, records: state.records, scores: state.scores, lastRemote: state.lastRemote || null, condError: state.condError || null }; };
+    window.__nzCheckStep = stepCheck;
     window.__nzRun = run;
     window.__nzLive = openLive;
     render();
