@@ -722,6 +722,55 @@ body {
 .nz-bandtag.nz-band-fair { background: #f8f0dc; }
 .nz-bandtag.nz-band-care { background: #f9e8e2; }
 
+.nz-conds .nz-row {
+    gap: 10px;
+}
+
+.nz-change {
+    font-size: 12px;
+    color: var(--nz-muted);
+    white-space: nowrap;
+}
+
+.nz-change.nz-up { color: #3f6b34; }
+.nz-change.nz-down { color: #a8452f; }
+
+.nz-band-none { color: var(--nz-muted); }
+.nz-bandtag.nz-band-none { background: #f1ece5; }
+
+.nz-h3 {
+    margin: 14px 0 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--nz-muted);
+}
+
+.nz-steps {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.nz-steps li {
+    padding: 9px 0;
+    border-bottom: 1px solid var(--nz-line);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.nz-steps li:last-child { border-bottom: 0; }
+
+.nz-steps strong {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.nz-steps span {
+    font-size: 12.5px;
+    color: var(--nz-muted);
+}
+
 </style>
 </head>
 <body>
@@ -790,6 +839,7 @@ body {
         recordId: '',
         work: null,
         scores: null,
+        compare: null,
         pts: null,
         frameW: 0,
         frameH: 0,
@@ -1333,6 +1383,365 @@ body {
     }
 
 
+    /* ---------- named conditions ----------
+       Each condition is a measurement with a grade, never a diagnosis. Every
+       number is taken from this face in this frame: darkness of the under-eye
+       is compared with the cheek beside it, shine on the T-zone with the
+       cheeks, texture of the nose with the forehead. Where the photo cannot
+       support the measurement (too few pixels, region out of frame) the
+       condition is reported as غير مقروء instead of guessed. */
+
+    var GRADES = ['none', 'mild', 'moderate', 'clear'];
+    var GRADE_LABELS = { none: 'لا يوجد', mild: 'بسيط', moderate: 'متوسط', clear: 'واضح' };
+    var UNREADABLE = 'غير مقروء';
+
+    function gradeBy(v, t1, t2, t3) {
+        if (!(v === v)) return null;
+        if (v < t1) return 0;
+        if (v < t2) return 1;
+        if (v < t3) return 2;
+        return 3;
+    }
+
+    function round2(v) {
+        return Math.round(v * 100) / 100;
+    }
+
+    function srect(r, scale) {
+        return { x: r.x * scale, y: r.y * scale, w: r.w * scale, h: r.h * scale };
+    }
+
+    /* mean |dL/dx| and |dL/dy| inside a box: how much edge energy is there */
+    function gradientEnergy(planes, m) {
+        var L = planes.L, w = planes.w;
+        var gx = 0, gy = 0, n = 0;
+        for (var y = m.y0 + 1; y < m.y1 - 1; y++) {
+            var row = y * w;
+            for (var x = m.x0 + 1; x < m.x1 - 1; x++) {
+                var i = row + x;
+                gx += Math.abs(L[i + 1] - L[i - 1]);
+                gy += Math.abs(L[i + w] - L[i - w]);
+                n++;
+            }
+        }
+        if (!n) return null;
+        return { x: gx / n, y: gy / n, total: (gx + gy) / n };
+    }
+
+    /* rows across a band that stand out from their neighbours: horizontal
+       ridges, which is what a forehead line looks like in L */
+    function ridgeRows(planes, m) {
+        var L = planes.L, w = planes.w;
+        var rows = [];
+        for (var y = m.y0 + 1; y < m.y1 - 1; y++) {
+            var sum = 0, n = 0;
+            var row = y * w;
+            for (var x = m.x0 + 1; x < m.x1 - 1; x++) {
+                sum += Math.abs(L[row + x + 1] - L[row + x - 1]);
+                n++;
+            }
+            rows.push(n ? sum / n : 0);
+        }
+        if (rows.length < 6) return 0;
+        var sorted = rows.slice().sort(function (a, b) { return a - b; });
+        var med = sorted[Math.floor(sorted.length / 2)];
+        var peaks = 0;
+        for (var i = 1; i < rows.length - 1; i++) {
+            if (rows[i] > med * 1.8 && rows[i] >= rows[i - 1] && rows[i] >= rows[i + 1]) peaks++;
+        }
+        return peaks;
+    }
+
+    /* connected components over a boolean grid */
+    function components(flags, gw, gh) {
+        var seen = new Uint8Array(gw * gh);
+        var out = [];
+        for (var i = 0; i < gw * gh; i++) {
+            if (!flags[i] || seen[i]) continue;
+            var stack = [i];
+            seen[i] = 1;
+            var cells = [];
+            while (stack.length) {
+                var c = stack.pop();
+                cells.push(c);
+                var cx = c % gw, cy = (c - cx) / gw;
+                for (var dy = -1; dy <= 1; dy++) {
+                    for (var dx = -1; dx <= 1; dx++) {
+                        var nx = cx + dx, ny = cy + dy;
+                        if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
+                        var ni = ny * gw + nx;
+                        if (flags[ni] && !seen[ni]) { seen[ni] = 1; stack.push(ni); }
+                    }
+                }
+            }
+            out.push(cells);
+        }
+        return out;
+    }
+
+    function buildConditions(ctx) {
+        var planes = ctx.planes, fm = ctx.fm, scale = ctx.scale, pts = ctx.pts;
+        var aw = planes.w, ah = planes.h;
+        var faceW = fm.x1 - fm.x0;
+        var faceH = fm.y1 - fm.y0;
+        var res = {};
+
+        var cheekL = ctx.byId.cheek_l, cheekR = ctx.byId.cheek_r;
+        var underL = ctx.byId.under_eye_l, underR = ctx.byId.under_eye_r;
+
+        /* 1. dark circles: the under-eye against the cheek on the same side,
+              so the light on that side cancels out */
+        if (cheekL && underL && cheekR && underR) {
+            var d1 = cheekL.lMean - underL.lMean;
+            var d2 = cheekR.lMean - underR.lMean;
+            var dark = Math.max(0, (d1 + d2) / 2);
+            res.dark_circles = {
+                measure: round2(dark),
+                unit: 'فرق الإضاءة عن الخد',
+                grade: gradeBy(dark, 2.0, 4.5, 7.0)
+            };
+        }
+
+        /* 2. redness: mirror-corrected a* above the skin baseline */
+        var red = ctx.rednessMeasure || 0;
+        res.redness = {
+            measure: round2(red),
+            unit: 'زيادة الاحمرار عن متوسط الوش',
+            grade: gradeBy(red, 1.5, 3.2, 5.2)
+        };
+
+        /* 3. tone evenness: how far the region means sit from the face mean */
+        var cvL = ctx.evennessCv || 0;
+        res.evenness = {
+            measure: round2(cvL),
+            unit: 'تفاوت اللون بين مناطق الوش',
+            grade: gradeBy(cvL, 5.5, 9, 14)
+        };
+
+        /* 4. oiliness: shine on the T-zone against the cheeks */
+        var tzParts = [];
+        ['forehead', 'nose'].forEach(function (id) {
+            var r = ctx.regionsById[id];
+            if (r) {
+                var m = rectMask(srect(r.rect, scale), aw, ah);
+                if (m) tzParts.push(specularFraction(planes, m));
+            }
+        });
+        if (tzParts.length && cheekL && cheekR) {
+            var tz = tzParts.reduce(function (a, b) { return a + b; }, 0) / tzParts.length;
+            var ch = (cheekL.spec + cheekR.spec) / 2;
+            var oil = tz / Math.max(0.004, ch);
+            res.oiliness = {
+                measure: round2(oil),
+                unit: 'لمعة المنطقة الوسطى مقابل الخدود',
+                grade: gradeBy(oil, 1.1, 1.6, 2.4)
+            };
+        }
+
+        /* 5. pores: texture of the nose and inner cheeks against the forehead,
+              which is the smoothest place on most faces */
+        var noseR = ctx.regionsById.nose;
+        var foreR = ctx.regionsById.forehead;
+        if (noseR && foreR) {
+            var nm = rectMask(srect(noseR.rect, scale), aw, ah);
+            var fmm = rectMask(srect(foreR.rect, scale), aw, ah);
+            if (nm && fmm && faceW > 140) {
+                var nr = roughness(planes, nm);
+                var fr = Math.max(0.35, roughness(planes, fmm));
+                var poreRatio = nr / fr;
+                res.pores = {
+                    measure: round2(poreRatio),
+                    unit: 'خشونة الأنف مقابل الجبهة',
+                    grade: gradeBy(poreRatio, 1.1, 1.5, 2.1)
+                };
+            } else {
+                res.pores = { grade: null, unreadable: 'الصورة مش واضحة كفاية للمسام' };
+            }
+        }
+
+        /* 6. lines: forehead ridges, crow's feet, nasolabial folds, each against
+              the smooth cheek of the same face */
+        if (pts && pts.length === 68 && cheekL) {
+            var browY = (pts[19].y + pts[24].y) / 2;
+            var chinY = pts[8].y;
+            var fh = Math.max(30, chinY - browY);
+            var fw = Math.max(20, Math.hypot(pts[0].x - pts[16].x, pts[0].y - pts[16].y));
+            var midX = (pts[0].x + pts[16].x) / 2;
+            var cheekRect = ctx.regionsById.cheek_l ? ctx.regionsById.cheek_l.rect : null;
+            var cheekM = cheekRect ? rectMask(srect(cheekRect, scale), aw, ah) : null;
+            var cheekGrad = cheekM ? gradientEnergy(planes, cheekM) : null;
+            var control = cheekGrad ? Math.max(0.4, cheekGrad.total) : 0;
+
+            var fhBand = rectMask(srect({
+                x: midX - 0.30 * fw, y: browY - 0.30 * fh, w: 0.60 * fw, h: 0.26 * fh
+            }, scale), aw, ah);
+            var ridges = fhBand ? ridgeRows(planes, fhBand) : 0;
+            var fhG = fhBand ? gradientEnergy(planes, fhBand) : null;
+            var fhEnergy = fhG ? fhG.total : 0;
+
+            var crows = 0;
+            [36, 45].forEach(function (i) {
+                var out = pts[i].x < midX ? -1 : 1;
+                var box = rectMask(srect({
+                    x: pts[i].x + out * 0.04 * fw, y: pts[i].y - 0.06 * fh, w: 0.16 * fw, h: 0.16 * fh
+                }, scale), aw, ah);
+                var cg = box ? gradientEnergy(planes, box) : null;
+                if (cg) crows = Math.max(crows, cg.total);
+            });
+
+            var folds = 0;
+            [[31, 48], [35, 54]].forEach(function (pair) {
+                var a = pts[pair[0]], b = pts[pair[1]];
+                var box = rectMask(srect({
+                    x: Math.min(a.x, b.x) - 0.04 * fw, y: Math.min(a.y, b.y), w: 0.10 * fw,
+                    h: Math.max(0.06 * fh, Math.abs(b.y - a.y))
+                }, scale), aw, ah);
+                var fg = box ? gradientEnergy(planes, box) : null;
+                if (fg) folds = Math.max(folds, fg.total);
+            });
+
+            if (control > 0) {
+                var lineRatio = Math.max(fhEnergy, crows, folds) / control;
+                res.lines = {
+                    measure: round2(lineRatio),
+                    unit: 'خطوط مقابل خد أملس',
+                    ridges: ridges,
+                    grade: faceW > 140 ? gradeBy(lineRatio + ridges * 0.08, 2.6, 3.4, 4.4) : null,
+                    unreadable: faceW > 140 ? null : 'الصورة مش واضحة كفاية للخطوط'
+                };
+            }
+        }
+
+        /* 7. pigmentation: darker patches, clustered, not single spots */
+        var cells = 8;
+        var gw = Math.floor(faceW / cells);
+        var gh = Math.floor(faceH / cells);
+        if (gw > 4 && gh > 4) {
+            var med = medianL(planes, fm);
+            var margin = Math.max(4.5, 0.85 * (ctx.withinSd || 3));
+            var cellL = new Float32Array(gw * gh);
+            for (var gy = 0; gy < gh; gy++) {
+                for (var gx = 0; gx < gw; gx++) {
+                    var sx = fm.x0 + gx * cells, sy = fm.y0 + gy * cells;
+                    var sum = 0, n = 0;
+                    for (var yy = sy; yy < sy + cells; yy++) {
+                        var row = yy * aw;
+                        for (var xx = sx; xx < sx + cells; xx++) { sum += planes.L[row + xx]; n++; }
+                    }
+                    cellL[gy * gw + gx] = n ? sum / n : med;
+                }
+            }
+            var flags = new Uint8Array(gw * gh);
+            var skin = ctx.skinMasks || [];
+            for (var gy2 = 0; gy2 < gh; gy2++) {
+                for (var gx2 = 0; gx2 < gw; gx2++) {
+                    var cx2 = fm.x0 + gx2 * cells + cells / 2;
+                    var cy2 = fm.y0 + gy2 * cells + cells / 2;
+                    var onSkin = false;
+                    for (var si = 0; si < skin.length; si++) {
+                        var s = skin[si];
+                        if (cx2 >= s.x0 && cx2 < s.x1 && cy2 >= s.y0 && cy2 < s.y1) { onSkin = true; break; }
+                    }
+                    var i2 = gy2 * gw + gx2;
+                    flags[i2] = (onSkin && cellL[i2] < med - margin) ? 1 : 0;
+                }
+            }
+            var comps = components(flags, gw, gh);
+            var patches = comps.filter(function (c) { return c.length >= 3; }).length;
+            var spots = comps.filter(function (c) { return c.length < 3; }).length;
+            res.pigmentation = {
+                measure: patches,
+                unit: 'بقع متجمعة',
+                spots: spots,
+                grade: gradeBy(patches, 2, 6, 12)
+            };
+            res.breakouts = {
+                measure: spots,
+                unit: 'نقط صغيرة داكنة',
+                patches: patches,
+                grade: gradeBy(spots, 1, 5, 10)
+            };
+        }
+
+        var out = [];
+        var ORDER = [
+            ['breakouts', 'حبوب'], ['pigmentation', 'تصبغات'], ['dark_circles', 'هالات سودة'],
+            ['lines', 'خطوط'], ['pores', 'مسام'], ['oiliness', 'دهنية'],
+            ['redness', 'احمرار'], ['evenness', 'انتظام اللون']
+        ];
+        ORDER.forEach(function (o) {
+            var c = res[o[0]];
+            if (!c) {
+                out.push({ id: o[0], label: o[1], grade: null, unreadable: 'المنطقة مش ظاهرة في الصورة' });
+                return;
+            }
+            var g = c.grade;
+            out.push({
+                id: o[0],
+                label: o[1],
+                grade: g,
+                grade_label: g === null ? UNREADABLE : GRADE_LABELS[GRADES[g]],
+                measure: c.measure,
+                unit: c.unit,
+                unreadable: c.unreadable || null
+            });
+        });
+        return out;
+    }
+
+    /* ---------- recommendations ---------- */
+
+    function buildRoutine(conditions) {
+        var g = {};
+        conditions.forEach(function (c) { g[c.id] = c.grade; });
+        var morning = [];
+        var evening = [];
+        var add = function (arr, step, why, key) {
+            for (var i = 0; i < arr.length; i++) if (arr[i].key === key) return;
+            arr.push({ key: key, step: step, why: why });
+        };
+
+        add(morning, 'غسول لطيف', 'بينضّف من غير ما يشد البشرة', 'cleanse');
+        add(morning, 'مرطب', 'بيحافظ على حاجز البشرة', 'moist');
+        add(morning, 'واقي شمس', 'الشمس بتزوّد التصبغات والاحمرار', 'spf');
+        add(evening, 'غسول لطيف', 'بيشيل تراكم اليوم', 'cleanse');
+        add(evening, 'مرطب', 'البشرة بترتاح بالليل', 'moist');
+
+        if (g.breakouts >= 1 || g.oiliness >= 1) {
+            add(evening, 'غسول فيه ساليسيليك', 'بيساعد على تنظيف المسام المسدودة', 'bha');
+        }
+        if (g.pigmentation >= 1 || g.evenness >= 1 || g.redness >= 1) {
+            add(evening, 'سيروم نياسيناميد', 'بيقلل فرق اللون والاحمرار مع الوقت', 'niacinamide');
+        }
+        if (g.lines >= 1 || g.pores >= 1) {
+            add(evening, 'ريتينويد بحسب الحالة', 'بينشّط تجديد البشرة، ويبدأ مرتين في الأسبوع', 'retinoid');
+        }
+        if (g.redness >= 1) {
+            add(morning, 'مرطب مهدئ بدون عطر', 'بيقلل الإحساس بالاحمرار', 'calm');
+        }
+        if (g.dark_circles >= 1) {
+            add(evening, 'مرطب لمنطقة العين', 'المنطقة دي أرق وأسرع في الجفاف', 'eye');
+        }
+        return { morning: morning, evening: evening };
+    }
+
+    /* ---------- comparison with the previous scan ---------- */
+
+    function compareScans(prev, cur) {
+        if (!prev || !prev.conditions || !cur) return null;
+        var before = {};
+        prev.conditions.forEach(function (c) { before[c.id] = c; });
+        return cur.map(function (c) {
+            var b = before[c.id];
+            if (!b || b.grade === null || c.grade === null) {
+                return { id: c.id, label: c.label, change: null, text: 'مفيش مقارنة' };
+            }
+            var d = c.grade - b.grade;
+            var text = d < 0 ? 'اتحسن' : d === 0 ? 'زي ما هو' : 'زاد شوية';
+            return { id: c.id, label: c.label, change: d, text: text, before: b.grade_label };
+        });
+    }
+
     /* ---------- cosmetic indices from the captured pixels ----------
        Every measure here is taken from the photograph itself and every score is
        calibrated against the same face in the same frame: redness is a* of the
@@ -1341,7 +1750,7 @@ body {
        evenness are ratios against the face mean. Nothing is random, nothing is
        modelled from a database of other people. */
 
-    var METRICS_VERSION = 2;
+    var METRICS_VERSION = 3;
 
     /* regions that exist on both sides of the face: judged together, so a
        shadow on one cheek cannot make the two sides disagree */
@@ -1538,7 +1947,7 @@ body {
         return cells ? (dark / cells) * 1000 : 0;
     }
 
-    function analyseSkin(work, regions, faceBox) {
+    function analyseSkin(work, regions, faceBox, pts) {
         var W = work.width, H = work.height;
         /* normalise the analysis to face size, so resolution and distance from
            the phone do not change the numbers */
@@ -1559,24 +1968,14 @@ body {
 
         var planes = labPlanes(img, aw, ah);
 
-        var faceRect = { x: 0, y: 0, w: 0, h: 0 };
-        if (faceBox) {
-            faceRect = { x: faceBox.x * scale, y: faceBox.y * scale, w: faceBox.width * scale, h: faceBox.height * scale };
-        } else {
-            faceRect = { x: 0, y: 0, w: aw, h: ah };
-        }
-        var fm = rectMask(faceRect, aw, ah);
-        if (!fm) return null;
+        /* the detected face box, in analysis pixels, used for the cell grid and
+           the left/right light split */
+        var faceRect = faceBox
+            ? { x: faceBox.x * scale, y: faceBox.y * scale, w: faceBox.width * scale, h: faceBox.height * scale }
+            : { x: 0, y: 0, w: aw, h: ah };
+        var fm = rectMask(faceRect, aw, ah) || { x0: 0, y0: 0, x1: aw, y1: ah };
 
-        var faceA = planeStats(planes, fm, 'A');
-        var faceL = planeStats(planes, fm, 'L');
-        if (!faceA || !faceL) return null;
-        var faceRough = Math.max(0.35, roughness(planes, fm));
-        var faceSpec = Math.max(0.004, specularFraction(planes, fm));
-        var faceSd = Math.max(0.6, faceL.sd);
-        var spotMargin = Math.max(4.5, 0.85 * faceSd);
-
-        /* first pass: raw measures for every region */
+        /* raw measures for every region */
         var rawBy = {};
         var order = [];
         regions.forEach(function (r) {
@@ -1585,23 +1984,57 @@ body {
             var st = planeStats(planes, m, 'A');
             var sl = planeStats(planes, m, 'L');
             if (!st || !sl) return;
-            var rough = roughness(planes, m);
-            var spec = specularFraction(planes, m);
-            var spots = spotDensity(planes, m, spotMargin);
-            var cx = (m.x0 + m.x1) / 2;
             rawBy[r.id] = {
                 id: r.id,
                 label: r.label,
-                side: cx < (fm.x0 + fm.x1) / 2 ? 1 : -1,
+                mask: m,
                 area: (m.x1 - m.x0) * (m.y1 - m.y0),
-                deltaA: st.mean - faceA.mean,
-                rough: rough,
-                spec: spec,
-                spots: spots,
-                sd: sl.sd
+                side: ((m.x0 + m.x1) / 2) < (fm.x0 + fm.x1) / 2 ? 1 : -1,
+                aMean: st.mean,
+                lMean: sl.mean,
+                lSd: sl.sd,
+                rough: roughness(planes, m),
+                spec: specularFraction(planes, m),
+                spots: spotDensity(planes, m, 0)
             };
             order.push(r.id);
         });
+        if (!order.length) return null;
+
+        /* the face baseline is taken from skin only: the scalp region is hair,
+           and hair in the baseline is what made every number drift */
+        var skinIds = order.filter(function (id) { return id !== 'scalp'; });
+        var bn = 0, ba = 0, bl = 0, br = 0, bs = 0, bsd2 = 0;
+        var skinMasks = [];
+        skinIds.forEach(function (id) {
+            var x = rawBy[id];
+            bn += x.area;
+            ba += x.aMean * x.area;
+            bl += x.lMean * x.area;
+            br += x.rough * x.area;
+            bs += x.spec * x.area;
+            bsd2 += x.lSd * x.lSd * x.area;
+            skinMasks.push(x.mask);
+        });
+        var faceAMean = ba / bn;
+        var faceLMean = bl / bn;
+        var withinSd = Math.sqrt(bsd2 / bn);
+        var faceRough = Math.max(0.35, br / bn);
+        var faceSpec = Math.max(0.004, bs / bn);
+
+        /* tone evenness compares like with like: forehead, nose and the two
+           cheeks. The under-eye and the area around the eye sit in their own
+           shadow by anatomy, and the jaw covers the lips */
+        var evenIds = ['forehead', 'nose', 'cheek_l', 'cheek_r'].filter(function (id) { return rawBy[id]; });
+        var en = 0, em = 0;
+        evenIds.forEach(function (id) { en += rawBy[id].area; em += rawBy[id].lMean * rawBy[id].area; });
+        var eMean = en ? em / en : faceLMean;
+        var ev = 0;
+        evenIds.forEach(function (id) {
+            var d = rawBy[id].lMean - eMean;
+            ev += d * d * rawBy[id].area;
+        });
+        var evennessCv = en ? (Math.sqrt(ev / en) / Math.max(1, eMean)) * 100 : 0;
 
         /* how much redder the left half of the face is than the right half, from
            the face itself: this is the light, not the skin */
@@ -1615,20 +2048,35 @@ body {
             if (la && ra) biasA = la.mean - ra.mean;
         }
 
-        /* score each region from measures taken against the face mean and
-           against its own side's light bias */
+        /* spot detection needs a margin from the face's own local contrast */
+        var spotMargin = Math.max(4.5, 0.85 * Math.max(0.6, withinSd));
+        order.forEach(function (id) {
+            rawBy[id].spots = spotDensity(planes, rawBy[id].mask, spotMargin);
+        });
+
         order.forEach(function (id) {
             var x = rawBy[id];
-            var deltaA = x.deltaA - x.side * biasA / 2;
+            x.deltaA = x.aMean - faceAMean - x.side * biasA / 2;
             x.metrics = {
-                redness: softScore(deltaA, 1.0, 6.5),
+                redness: softScore(x.deltaA, 1.0, 6.5),
                 texture: softScore(x.rough / faceRough, 0.95, 2.0),
                 spots: softScore(x.spots, 6, 60),
                 shine: softScore(x.spec / faceSpec, 1.15, 3.0),
-                evenness: softScore(x.sd / faceSd, 0.85, 1.65)
+                evenness: softScore(x.lSd / Math.max(0.6, withinSd), 0.85, 1.65)
             };
-            x.deltaA = deltaA;
         });
+
+        /* redness across the face, leaving out the jaw region because it covers
+           the lips, and the scalp because it covers hair */
+        var reds = [];
+        order.forEach(function (id) {
+            if (id === 'jaw' || id === 'scalp') return;
+            if (rawBy[id].deltaA > 0) reds.push(rawBy[id].deltaA);
+        });
+        reds.sort(function (a, b) { return b - a; });
+        var rednessMeasure = reds.length
+            ? reds.slice(0, 3).reduce(function (a, b) { return a + b; }, 0) / Math.min(3, reds.length)
+            : 0;
 
         /* a paired region is judged from both sides at once, so the app can
            never show a left/right gap that is really the lighting */
@@ -1672,12 +2120,36 @@ body {
                     texture_ratio: Math.round((x.rough / faceRough) * 100) / 100,
                     spot_density: Math.round(x.spots * 10) / 10,
                     shine_ratio: Math.round((x.spec / faceSpec) * 100) / 100,
-                    evenness_ratio: Math.round((x.sd / faceSd) * 100) / 100
+                    evenness_ratio: Math.round((x.lSd / Math.max(0.6, withinSd)) * 100) / 100
                 }
             });
         });
 
         if (!perRegion.length) return null;
+
+        var byId = {};
+        order.forEach(function (id) {
+            var x = rawBy[id];
+            byId[id] = { deltaA: x.deltaA, spec: x.spec, lMean: x.lMean, lSd: x.lSd, area: x.area };
+        });
+        var regionsById = {};
+        regions.forEach(function (r) { regionsById[r.id] = r; });
+
+        var conditions = [];
+        var routine = { morning: [], evening: [] };
+        try {
+            conditions = buildConditions({
+                planes: planes, fm: fm, scale: scale, pts: pts,
+                byId: byId, regionsById: regionsById, skinMasks: skinMasks,
+                faceLMean: faceLMean, withinSd: withinSd,
+                rednessMeasure: rednessMeasure, evennessCv: evennessCv
+            });
+            routine = buildRoutine(conditions);
+        } catch (e) {
+            conditions = [];
+            routine = { morning: [], evening: [] };
+            state.condError = String((e && e.message) || e);
+        }
         var overall = totalArea ? Math.round(weighted / totalArea) : 0;
         return {
             version: METRICS_VERSION,
@@ -1687,15 +2159,18 @@ body {
             weights: METRIC_WEIGHTS,
             overall_weighting: 'area',
             face_baseline: {
-                a_mean: Math.round(faceA.mean * 100) / 100,
-                l_mean: Math.round(faceL.mean * 100) / 100,
-                l_sd: Math.round(faceL.sd * 100) / 100,
+                a_mean: Math.round(faceAMean * 100) / 100,
+                l_mean: Math.round(faceLMean * 100) / 100,
+                l_sd: Math.round(withinSd * 100) / 100,
                 roughness: Math.round(faceRough * 100) / 100,
                 specular: Math.round(faceSpec * 10000) / 10000,
-                red_bias: Math.round(biasA * 100) / 100
+                red_bias: Math.round(biasA * 100) / 100,
+                skin_only: true
             },
             paired_regions: Object.keys(PAIRS),
-            regions: perRegion
+            regions: perRegion,
+            conditions: conditions,
+            routine: routine
         };
     }
 
@@ -1749,8 +2224,15 @@ body {
             }
             var boxes = buildRegions(hit.pts, work.width, work.height);
             var scores = null;
-            try { scores = analyseSkin(work, boxes, hit.box); } catch (e) { scores = null; }
+            try { scores = analyseSkin(work, boxes, hit.box, hit.pts); } catch (e) { scores = null; state.condError = 'ANALYSE: ' + ((e && e.stack) || e); }
             state.scores = scores;
+            state.compare = null;
+            try {
+                var prev = await previousScan();
+                if (prev && scores && scores.conditions) {
+                    state.compare = compareScans(prev, scores.conditions);
+                }
+            } catch (e) { state.compare = null; }
             state.regions = boxes;
             state.faceFound = true;
             state.work = work;
@@ -2144,7 +2626,7 @@ body {
     /* ---------- on-device training records ---------- */
 
     var DB_NAME = 'nadartkom';
-    var DB_VER = 1;
+    var DB_VER = 2;
     var STORE = 'scans';
     var CAP = 300;
     var APP_VERSION = '0.5.0';
@@ -2161,6 +2643,9 @@ body {
                 if (!db.objectStoreNames.contains(STORE)) {
                     var s = db.createObjectStore(STORE, { keyPath: 'id' });
                     s.createIndex('ts', 'ts');
+                }
+                if (!db.objectStoreNames.contains('meta')) {
+                    db.createObjectStore('meta', { keyPath: 'k' });
                 }
             };
             req.onsuccess = function () { resolve(req.result); };
@@ -2201,6 +2686,41 @@ body {
         return Math.round(v * f) / f;
     }
 
+    /* one random id per device, so scans from this phone can be compared with
+       each other and nothing else */
+    async function deviceId() {
+        var db = await dbOpen();
+        var got = await new Promise(function (resolve) {
+            try {
+                var t = db.transaction('meta', 'readonly');
+                var g = t.objectStore('meta').get('device_id');
+                g.onsuccess = function () { resolve(g.result ? g.result.v : null); };
+                g.onerror = function () { resolve(null); };
+            } catch (e) { resolve(null); }
+        });
+        if (got) return got;
+        var id = Storage.remote.uuid();
+        await new Promise(function (resolve) {
+            try {
+                var t = db.transaction('meta', 'readwrite');
+                t.objectStore('meta').put({ k: 'device_id', v: id });
+                t.oncomplete = resolve;
+                t.onerror = resolve;
+            } catch (e) { resolve(); }
+        });
+        return id;
+    }
+
+    async function previousScan() {
+        try {
+            var recs = await allScans();
+            for (var i = recs.length - 1; i >= 0; i--) {
+                if (recs[i].conditions && recs[i].conditions.length) return recs[i];
+            }
+        } catch (e) {}
+        return null;
+    }
+
     async function saveScan(o) {
         var ts = Date.now();
         var id = newId(ts);
@@ -2228,6 +2748,9 @@ body {
                 return { id: r.id, label: r.label, x: round(n.x), y: round(n.y), w: round(n.w), h: round(n.h), visible: !!r.visible };
             }),
             scores: o.scores || null,
+            conditions: (o.scores && o.scores.conditions) || null,
+            routine: (o.scores && o.scores.routine) || null,
+            device_id: await deviceId(),
             app_version: APP_VERSION,
             landmark_scheme: 'face-api-68-tiny'
         };
@@ -2604,6 +3127,9 @@ body {
                     },
                     regions: r.regions,
                     scores: r.scores || null,
+                    conditions: r.conditions || null,
+                    routine: r.routine || null,
+                    device_id: r.device_id || null,
                     result: {
                         face_found: true,
                         regions_visible: r.regions.filter(function (x) { return x.visible; }).length,
@@ -2742,6 +3268,70 @@ body {
             '</div></main>';
     }
 
+
+    function countText(n, one, two, few, many) {
+        if (n === 1) return one;
+        if (n === 2) return two;
+        if (n >= 3 && n <= 10) return n + ' ' + few;
+        return n + ' ' + many;
+    }
+
+    function measureText(c) {
+        if (c.grade === null) return c.unreadable || 'مش مقروء';
+        var v = c.measure;
+        if (c.id === 'breakouts') return countText(v, 'نقطة واحدة', 'نقطتين', 'نقط', 'نقطة');
+        if (c.id === 'pigmentation') return countText(v, 'بقعة واحدة', 'بقعتين', 'بقع', 'بقعة');
+        if (c.id === 'dark_circles') return 'فرق ' + v;
+        if (c.id === 'evenness') return v + '%';
+        if (c.id === 'redness') return '+' + v;
+        return '×' + v;
+    }
+
+    function gradeClass(g) {
+        if (g === null) return 'nz-band-none';
+        return ['nz-band-excellent', 'nz-band-good', 'nz-band-fair', 'nz-band-care'][g] || 'nz-band-none';
+    }
+
+    function conditionsCard() {
+        var sc = state.scores;
+        if (!sc || !sc.conditions || !sc.conditions.length) return '';
+        var cmp = {};
+        if (state.compare) state.compare.forEach(function (c) { cmp[c.id] = c; });
+        return '<section class="nz-card"><h2 class="nz-h2">القراءة</h2><ul class="nz-list nz-conds">' +
+            sc.conditions.map(function (c) {
+                var ch = cmp[c.id];
+                var change = ch && ch.change !== null
+                    ? '<span class="nz-change ' + (ch.change < 0 ? 'nz-up' : ch.change > 0 ? 'nz-down' : '') + '">' + esc(ch.text) + '</span>'
+                    : '';
+                return '<li class="nz-row">' +
+                    '<span class="nz-label">' + esc(c.label) +
+                    '<span class="nz-driver">' + esc(measureText(c)) + '</span></span>' +
+                    change +
+                    '<span class="nz-bandtag ' + gradeClass(c.grade) + '">' + esc(c.grade_label) + '</span></li>';
+            }).join('') +
+            '</ul><p class="nz-note nz-foot">' +
+            (state.compare ? 'المقارنة مع آخر مسح على نفس الموبايل.' : 'مفيش مسح سابق على الموبايل للمقارنة.') +
+            '</p></section>';
+    }
+
+    function routineCard() {
+        var sc = state.scores;
+        if (!sc || !sc.routine) return '';
+        var r = sc.routine;
+        var block = function (title, items) {
+            if (!items || !items.length) return '';
+            return '<h3 class="nz-h3">' + title + '</h3><ul class="nz-steps">' +
+                items.map(function (s) {
+                    return '<li><strong>' + esc(s.step) + '</strong><span>' + esc(s.why) + '</span></li>';
+                }).join('') + '</ul>';
+        };
+        var m = block('الصبح', r.morning);
+        var e = block('بالليل', r.evening);
+        if (!m && !e) return '';
+        return '<section class="nz-card"><h2 class="nz-h2">روتين مقترح</h2>' + m + e +
+            '<p class="nz-note nz-foot">اقتراحات عامة من القراءة دي، مفيش وعد بنتيجة.</p></section>';
+    }
+
     function resultView() {
         var failure = '';
         if (state.failure) {
@@ -2797,7 +3387,7 @@ body {
                         '<span class="nz-bandtag nz-band-' + m.band + '">' + esc(m.band_label) + '</span></li>';
                 }).join('') +
                 '</ul></section>' +
-                saved + labelBox +
+                conditionsCard() + routineCard() + saved + labelBox +
                 '<p class="nz-note nz-foot">الأرقام دي مؤشرات تجميلية مقاسة من الصورة، مش تشخيص طبي.</p>';
         }
 
@@ -2878,7 +3468,7 @@ body {
         }
     });
 
-    window.__nzDbg = function () { return { guide: state.guide, m: live.metrics, progress: live.progress, screen: state.screen, camState: state.camState, records: state.records, scores: state.scores, lastRemote: state.lastRemote || null }; };
+    window.__nzDbg = function () { return { guide: state.guide, m: live.metrics, progress: live.progress, screen: state.screen, camState: state.camState, records: state.records, scores: state.scores, lastRemote: state.lastRemote || null, condError: state.condError || null }; };
     window.__nzRun = run;
     window.__nzLive = openLive;
     render();
