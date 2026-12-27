@@ -3783,6 +3783,11 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
        filled in. A remote failure leaves the record on the device and marks it
        pending, so nothing is ever lost. */
 
+    /* file extension for the stored image, taken from its mime type */
+    function extFor(mime) {
+        return /png/i.test(mime || '') ? 'png' : 'jpg';
+    }
+
     var Storage = {
         save: async function (rec) {
             rec.sync = 'local';
