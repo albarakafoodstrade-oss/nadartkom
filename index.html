@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<title>نضارتكم — نسخة تجريبية</title>
+<title>نضارتكم</title>
 <style>
 @font-face {
     font-family: 'IBM Plex Sans Arabic';
@@ -4295,10 +4295,6 @@ body {
 
     /* ---------- views ---------- */
 
-    function banner() {
-        return '<div class="nz-banner"><span class="nz-dot"></span>نسخة تجريبية للاختبار الداخلي، مش تشخيص</div>';
-    }
-
     function inputs() {
         var hide = 'position:absolute;top:0;left:0;width:1px;height:1px;opacity:0;overflow:hidden;clip-path:inset(50%);border:0;padding:0;margin:0;';
         return '<input type="file" accept="image/*" id="nz-gal" aria-hidden="true" tabindex="-1" style="' + hide + '">' +
@@ -4522,11 +4518,6 @@ body {
             var saved = state.saving
                 ? '<p class="nz-note nz-saved">بيتحفظ في السجلات...</p>'
                 : (state.saved ? '<p class="nz-note nz-saved">اتحفظ في سجل المسوحات على الجهاز.</p>' : '');
-            var labelBox = state.saved
-                ? '<label class="nz-labelbox"><span>تسمية اختيارية للمسح</span>' +
-                  '<input type="text" id="nz-label" class="nz-labelinput" maxlength="80" ' +
-                  'placeholder="سيبها فاضية في جلسة عميل حقيقي" value="' + esc(state.label) + '"></label>'
-                : '';
             var sc = state.scores;
             var byId = {};
             if (sc) sc.regions.forEach(function (x) { byId[x.id] = x; });
@@ -4553,7 +4544,7 @@ body {
                         '<span class="nz-bandtag nz-band-' + m.band + '">' + esc(m.band_label) + '</span></li>';
                 }).join('') +
                 '</ul></section>' +
-                conditionsCard() + hairCard() + routineCard() + saved + labelBox +
+                conditionsCard() + hairCard() + routineCard() + saved +
                 '<p class="nz-note nz-foot">الأرقام دي مؤشرات تجميلية مقاسة من الصورة، مش تشخيص طبي.</p>';
         }
 
@@ -4576,21 +4567,13 @@ body {
     }
 
     function render() {
-        root.innerHTML = banner() + inputs() +
+        root.innerHTML = inputs() +
             (state.screen === 'home' ? homeView() :
                 state.screen === 'live' ? liveView() : resultView()) +
             legalNote();
 
         root.querySelector('#nz-gal').addEventListener('change', onPick);
         root.querySelector('#nz-cam').addEventListener('change', onPick);
-
-        var labelInput = root.querySelector('#nz-label');
-        if (labelInput) {
-            labelInput.addEventListener('change', function () {
-                state.label = labelInput.value.trim();
-                setLabel(state.recordId, state.label);
-            });
-        }
 
         paintResult();
         if (state.screen === 'live' && state.camState === 'live') renderSessionHeader();
