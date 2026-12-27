@@ -31,6 +31,30 @@ li span{display:block;font-size:12.5px;color:var(--muted)}
 
 .logo{display:block;height:36px;width:auto;margin:0 0 16px;border:0;background:none;box-shadow:none}
 @media (min-width:520px){.logo{height:42px}}
+
+/* ---------- language chip ---------- */
+.nz-lang {
+    position: fixed;
+    top: 14px;
+    z-index: 30;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 7px 12px;
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: .3px;
+    color: var(--gold);
+    cursor: pointer;
+    box-shadow: 0 2px 10px rgba(23, 20, 15, .05);
+}
+html[dir="rtl"] .nz-lang { left: 14px; right: auto; }
+html[dir="ltr"] .nz-lang { right: 14px; left: auto; }
+.nz-lang svg { display: block; opacity: .85; }
 </style>
 </head>
 <body>
@@ -61,5 +85,103 @@ li span{display:block;font-size:12.5px;color:var(--muted)}
 <div class="dock">
   <a class="btn" href="https://wa.me/201126550146?text=%D9%85%D8%B3%D8%A7%D8%A1+%D8%A7%D9%84%D8%AE%D9%8A%D8%B1%D8%8C+%D8%B9%D8%A7%D9%8A%D8%B2+%D8%A3%D8%B7%D9%84%D8%A8+%D8%B4%D8%A7%D9%85%D8%A8%D9%88+super-nanoflow+%D8%A8%D8%AA%D9%82%D9%86%D9%8A%D8%A9+%D8%A7%D9%84%D9%86%D8%A7%D9%86%D9%88+%28250+%D9%85%D9%84%29." target="_blank" rel="noopener">اطلب على واتساب</a>
 </div>
+
+<script>
+/* NZ_I18N_LAYER - language switch for the product page */
+(function () {
+'use strict';
+var DICT = {"en": {"شامبو super-nanoflow — نضارتكم": "super-nanoflow shampoo — Nadartkom", "→ رجوع": "← Back", "منتج من نضارتكم": "A product from Nadartkom", "شامبو super-nanoflow بتقنية النانو": "super-nanoflow shampoo with nano technology", "شامبو super-nanoflow بتقنية النانو، خالي من السلفات، بالسبيرولينا والبيوتين والبانثينول، وزيوت نانو (خروع، زيتون، جوز هند، سمسم)، وشجرة الشاي والروزماري، وفيتامين E و C.": "super-nanoflow shampoo with nano technology, sulfate-free, with spirulina, biotin and panthenol, nano oils (castor, olive, coconut, sesame), tea tree and rosemary, and vitamin E and C.", "بينضّف فروة الراس والشعر ويرطّبهم، وبيقلل التقصف ويدعم كثافة الشعر. عناية تجميلية للشعر والفروة.": "It cleanses and moisturises the scalp and hair, reduces breakage and supports hair density. Cosmetic care for hair and scalp.", "250 مل": "250 ml", "المكونات": "Ingredients", "سبيرولينا": "Spirulina", "غنية بالعناصر اللي بتغذي الشعر": "Rich in the nutrients that feed the hair", "بيوتين وبانثينول": "Biotin and panthenol", "بيدعموا قوة الشعر وتقليل التقصف": "Support hair strength and less breakage", "زيوت نانو: خروع، زيتون، جوز هند، سمسم": "Nano oils: castor, olive, coconut, sesame", "ترطيب وتغذية لفروة الراس والشعر": "Moisture and nourishment for the scalp and hair", "شجرة الشاي والروزماري": "Tea tree and rosemary", "بينضّفوا الفروة ويحافظوا على توازنها": "They cleanse the scalp and keep its balance", "فيتامين E و C": "Vitamin E and C", "مضادات أكسدة للعناية اليومية": "Antioxidants for daily care", "خالي من السلفات": "Sulfate-free", "تنظيف ألطف على الشعر والفروة": "Gentler cleansing for hair and scalp", "عناية تجميلية للشعر والفروة، مش تشخيص طبي ومش بديل عن استشارة مختص.": "Cosmetic care for hair and scalp, not a medical diagnosis and not a replacement for advice from a specialist.", "اطلب على واتساب": "Order on WhatsApp", "نضارتكم": "Nadartkom", "شامبو super-nanoflow": "super-nanoflow shampoo"}, "es": {"شامبو super-nanoflow — نضارتكم": "Champú super-nanoflow — Nadartkom", "→ رجوع": "← Volver", "منتج من نضارتكم": "Un producto de Nadartkom", "شامبو super-nanoflow بتقنية النانو": "Champú super-nanoflow con tecnología nano", "شامبو super-nanoflow بتقنية النانو، خالي من السلفات، بالسبيرولينا والبيوتين والبانثينول، وزيوت نانو (خروع، زيتون، جوز هند، سمسم)، وشجرة الشاي والروزماري، وفيتامين E و C.": "Champú super-nanoflow con tecnología nano, sin sulfatos, con espirulina, biotina y pantenol, aceites nano (ricino, oliva, coco, sésamo), árbol de té y romero, y vitamina E y C.", "بينضّف فروة الراس والشعر ويرطّبهم، وبيقلل التقصف ويدعم كثافة الشعر. عناية تجميلية للشعر والفروة.": "Limpia e hidrata el cuero cabelludo y el pelo, reduce la rotura y apoya la densidad del cabello. Cuidado cosmético para el pelo y el cuero cabelludo.", "250 مل": "250 ml", "المكونات": "Ingredientes", "سبيرولينا": "Espirulina", "غنية بالعناصر اللي بتغذي الشعر": "Rica en nutrientes que alimentan el pelo", "بيوتين وبانثينول": "Biotina y pantenol", "بيدعموا قوة الشعر وتقليل التقصف": "Apoyan la fuerza del pelo y reducen la rotura", "زيوت نانو: خروع، زيتون، جوز هند، سمسم": "Aceites nano: ricino, oliva, coco, sésamo", "ترطيب وتغذية لفروة الراس والشعر": "Hidratación y nutrición para el cuero cabelludo y el pelo", "شجرة الشاي والروزماري": "Árbol de té y romero", "بينضّفوا الفروة ويحافظوا على توازنها": "Limpian el cuero cabelludo y mantienen su equilibrio", "فيتامين E و C": "Vitamina E y C", "مضادات أكسدة للعناية اليومية": "Antioxidantes para el cuidado diario", "خالي من السلفات": "Sin sulfatos", "تنظيف ألطف على الشعر والفروة": "Limpieza más suave para el pelo y el cuero cabelludo", "عناية تجميلية للشعر والفروة، مش تشخيص طبي ومش بديل عن استشارة مختص.": "Cuidado cosmético para el pelo y el cuero cabelludo, no es un diagnóstico médico ni sustituye la consulta con un especialista.", "اطلب على واتساب": "Pide por WhatsApp", "نضارتكم": "Nadartkom", "شامبو super-nanoflow": "Champú super-nanoflow"}};
+var TITLES = {"ar": "شامبو super-nanoflow — نضارتكم", "en": "super-nanoflow shampoo — Nadartkom", "es": "Champú super-nanoflow — Nadartkom"};
+var ORDER = ['ar', 'en', 'es'];
+var KEY = 'nz_lang';
+function stored() { try { var v = localStorage.getItem(KEY); return ORDER.indexOf(v) >= 0 ? v : 'ar'; } catch (e) { return 'ar'; } }
+var lang = stored();
+function d() { return DICT[lang] || null; }
+function tr(s) {
+    if (lang === 'ar' || !s) return s;
+    var t = s.trim(); if (!t) return s;
+    var dict = d(); if (!dict) return s;
+    var out = dict[t];
+    if (out === undefined) return s;
+    var i = s.indexOf(t);
+    return s.slice(0, i) + out + s.slice(i + t.length);
+}
+function apply(root) {
+    var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null), n;
+    while ((n = w.nextNode())) {
+        var p = n.parentNode;
+        if (p && /^(SCRIPT|STYLE)$/i.test(p.nodeName)) continue;
+        if (n.__nzSrc === undefined) n.__nzSrc = n.nodeValue;
+        var out = tr(n.__nzSrc);
+        if (n.nodeValue !== out) n.nodeValue = out;
+    }
+    var els = root.querySelectorAll ? root.querySelectorAll('[alt],[title],[aria-label]') : [];
+    for (var i = 0; i < els.length; i++) {
+        (function (el) {
+            ['alt', 'title', 'aria-label'].forEach(function (a) {
+                if (!el.hasAttribute(a)) return;
+                var k = 'nz_' + a;
+                if (el[k] === undefined) el[k] = el.getAttribute(a);
+                var out = tr(el[k]);
+                if (el.getAttribute(a) !== out) el.setAttribute(a, out);
+            });
+        })(els[i]);
+    }
+}
+function setTitle() {
+    var ar = TITLES.ar;
+    document.title = lang === 'ar' ? ar : (TITLES[lang] || ar);
+}
+var btn;
+function paint() {
+    if (!btn) return;
+    var svg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 2.5 15.3 0 18M12 3c-2.5 2.7-2.5 15.3 0 18"/></svg>';
+    btn.innerHTML = svg + '<span>' + lang.toUpperCase() + '</span>';
+    btn.setAttribute('aria-label', lang === 'ar' ? 'اللغة: العربية، اضغط للتغيير' : (lang === 'es' ? 'Idioma: español, toca para cambiar' : 'Language: English, tap to change'));
+}
+function setLang(next) {
+    lang = next;
+    try { localStorage.setItem(KEY, lang); } catch (e) {}
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    apply(document.body);
+    setTitle();
+    paint();
+}
+function init() {
+    btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'nz-lang';
+    btn.id = 'nz-lang';
+    btn.addEventListener('click', function () {
+        var i = ORDER.indexOf(lang);
+        setLang(ORDER[(i + 1) % ORDER.length]);
+    });
+    document.body.appendChild(btn);
+    setLang(lang);
+    try {
+        new MutationObserver(function (muts) {
+            for (var i = 0; i < muts.length; i++) {
+                var m = muts[i];
+                if (m.type === 'childList') {
+                    for (var j = 0; j < m.addedNodes.length; j++) {
+                        var nd = m.addedNodes[j];
+                        if (nd.nodeType === 3) { if (nd.__nzSrc === undefined) nd.__nzSrc = nd.nodeValue; nd.nodeValue = tr(nd.__nzSrc); }
+                        else if (nd.nodeType === 1) apply(nd);
+                    }
+                } else if (m.type === 'characterData') {
+                    var t = m.target;
+                    if (t.__nzSrc === undefined) t.__nzSrc = t.nodeValue;
+                    var out = tr(t.__nzSrc);
+                    if (t.nodeValue !== out) t.nodeValue = out;
+                }
+            }
+        }).observe(document.body, {childList: true, subtree: true, characterData: true});
+    } catch (e) {}
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();
+})();
+</script>
 </body>
 </html>
