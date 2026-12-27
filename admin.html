@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="color-scheme" content="light">
+<title>نضارتكم — المسوحات</title>
+<style>
+:root{--bg:#fff;--ink:#101010;--ink-soft:#333;--muted:#6f6a63;--line:#e8e4dd;--line-soft:#f2efea;--gold:#a8853f;--radius:18px}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg)}
+body{color:var(--ink);font-family:'IBM Plex Sans Arabic',system-ui,-apple-system,'Segoe UI',sans-serif;font-size:16px;line-height:1.7;-webkit-font-smoothing:antialiased}
+.wrap{max-width:760px;margin:0 auto;padding:0 22px 120px}
+.kicker{margin:44px 0 12px;font-size:12px;letter-spacing:.16em;color:var(--gold);font-weight:600}
+h1{margin:0 0 12px;font-size:34px;line-height:1.2;font-weight:600}
+p.lede{margin:0 0 26px;font-size:16px;color:var(--ink-soft);max-width:26em}
+.card{border:1px solid var(--line);border-radius:var(--radius);padding:22px;margin:18px 0;background:#fff}
+label.field{display:block;font-size:13px;color:var(--muted);margin-bottom:8px}
+input[type=password]{width:100%;padding:15px 16px;border:1px solid var(--line);border-radius:14px;font:inherit;font-size:16px;background:#fff;color:var(--ink)}
+button{border-radius:14px;padding:15px 20px;font:inherit;font-size:16px;font-weight:600;cursor:pointer;border:1px solid transparent;background:var(--ink);color:#fff;margin-top:14px;width:100%}
+button.quiet{background:#fff;color:var(--ink);border-color:var(--line)}
+button[disabled]{opacity:.4;cursor:default}
+.err{color:#8a3a2a;font-size:13px;margin-top:12px;min-height:1.4em}
+.hide{display:none!important}
+.row{display:flex;gap:14px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line-soft)}
+.row:last-child{border-bottom:0}
+.thumb{width:64px;height:64px;border-radius:12px;object-fit:cover;background:#f4f1ec;flex:0 0 64px}
+.meta{flex:1 1 auto;min-width:0}
+.meta b{display:block;font-size:15px;font-weight:600}
+.meta span{display:block;font-size:12.5px;color:var(--muted)}
+.score{font-size:22px;font-weight:600;color:var(--gold);min-width:44px;text-align:center}
+.pill{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:4px 11px;color:var(--muted);white-space:nowrap}
+.tools{display:flex;gap:10px;margin-top:6px}
+.tools button{margin-top:0}
+.note{font-size:12.5px;color:var(--muted);margin-top:14px}
+.legal{margin:34px 0 0;font-size:11.5px;color:var(--muted);text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="kicker">لوحة داخلية</p>
+  <h1>المسوحات المحفوظة</h1>
+  <p class="lede">صفحة للفريق بس. المسوحات بتتخزن على الجهاز اللي اتعمل عليه الفحص، والصفحة دي بتقراها من نفس الجهاز.</p>
+
+  <section class="card" id="gate">
+    <label class="field" for="pw">كلمة المرور</label>
+    <input type="password" id="pw" autocomplete="current-password" inputmode="text">
+    <button type="button" id="enter">دخول</button>
+    <div class="err" id="err"></div>
+  </section>
+
+  <section id="panel" class="hide">
+    <div class="card">
+      <div class="tools">
+        <button type="button" id="export">تنزيل كل المسوحات (ZIP)</button>
+        <button type="button" class="quiet" id="reload">تحديث</button>
+      </div>
+      <p class="note" id="status"></p>
+    </div>
+    <div class="card">
+      <div id="list"></div>
+    </div>
+  </section>
+
+  <p class="legal">الأرقام دي مؤشرات تجميلية مقاسة من الصورة، مش تشخيص طبي.</p>
+</div>
+
+<script>
+(function () {
+    'use strict';
+
+    /* the gate: a passphrase, checked against its SHA-256. Nothing private is
+       stored in this file beyond that hash. */
+    var PASS_HASH = '29a99093430b34cfe7ce9324f2c51446af564b2b27f86111a1918319ed0cf5ea';
+    var DB = 'nadartkom';
+    var STORE = 'scans';
+    var records = [];
+    var unlocked = false;
+
+    function hex(buf) {
+        var b = new Uint8Array(buf), s = '';
+        for (var i = 0; i < b.length; i++) s += (b[i] + 0x100).toString(16).slice(1);
+        return s;
+    }
+
+    function sha256(text) {
+        var enc = new TextEncoder().encode(text);
+        return crypto.subtle.digest('SHA-256', enc).then(hex);
+    }
+
+    function openDb() {
+        return new Promise(function (resolve, reject) {
+            var req;
+            try { req = indexedDB.open(DB); } catch (e) { reject(e); return; }
+            req.onsuccess = function () { resolve(req.result); };
+            req.onerror = function () { reject(req.error); };
+        });
+    }
+
+    function readAll() {
+        return openDb().then(function (db) {
+            return new Promise(function (resolve, reject) {
+                var names = Array.prototype.slice.call(db.objectStoreNames);
+                if (names.indexOf(STORE) < 0) { db.close(); resolve([]); return; }
+                var tx = db.transaction(STORE, 'readonly');
+                var q = tx.objectStore(STORE).getAll();
+                q.onsuccess = function () {
+                    var all = (q.result || []).slice();
+                    all.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+                    db.close();
+                    resolve(all);
+                };
+                q.onerror = function () { db.close(); reject(q.error); };
+            });
+        });
+    }
+
+    function when(iso) {
+        try {
+            var d = new Date(iso);
+            var p = function (n) { return (n < 10 ? '0' : '') + n; };
+            return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
+                ' · ' + p(d.getHours()) + ':' + p(d.getMinutes());
+        } catch (e) { return ''; }
+    }
+
+    function srcLabel(s) {
+        return s === 'live' ? 'كاميرا' : 'صورة من المعرض';
+    }
+
+    function render() {
+        var list = document.getElementById('list');
+        var status = document.getElementById('status');
+        if (!records.length) {
+            list.innerHTML = '<p class="note">مفيش مسوحات محفوظة على الجهاز ده لحد الآن.</p>';
+            status.textContent = 'العدد: 0';
+            document.getElementById('export').disabled = true;
+            return;
+        }
+        status.textContent = 'العدد: ' + records.length;
+        document.getElementById('export').disabled = false;
+        list.innerHTML = records.map(function (r, i) {
+            var sc = r.scores || {};
+            var conds = (r.conditions || []).length;
+            var img = r.image instanceof Blob ? URL.createObjectURL(r.image) : '';
+            return '<div class="row">' +
+                (img ? '<img class="thumb" src="' + img + '" alt="">' : '<span class="thumb"></span>') +
+                '<div class="meta"><b>' + when(r.iso) + '</b>' +
+                '<span>' + srcLabel(r.source) + ' · ' + conds + ' قراءة · ' +
+                ((r.frames || []).length || 1) + ' لقطة</span></div>' +
+                '<span class="score">' + (sc.overall === undefined || sc.overall === null ? '—' : sc.overall) + '</span>' +
+                '<span class="pill">' + (sc.band_label || '—') + '</span>' +
+                '</div>';
+        }).join('');
+    }
+
+    /* ---------- store-only zip ---------- */
+
+    var CRC = (function () {
+        var t = new Uint32Array(256);
+        for (var n = 0; n < 256; n++) {
+            var c = n;
+            for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+            t[n] = c >>> 0;
+        }
+        return t;
+    })();
+
+    function crc32(bytes) {
+        var c = 0xFFFFFFFF;
+        for (var i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+        return (c ^ 0xFFFFFFFF) >>> 0;
+    }
+
+    function u16(v) { return [v & 255, (v >>> 8) & 255]; }
+    function u32(v) { return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]; }
+
+    function makeZip(files) {
+        var parts = [], central = [], offset = 0;
+        files.forEach(function (f) {
+            var nameBytes = new TextEncoder().encode(f.name);
+            var data = f.data;
+            var crc = crc32(data);
+            var head = [].concat(
+                u32(0x04034b50), u16(20), u16(0), u16(0), u16(0), u16(0),
+                u32(crc), u32(data.length), u32(data.length),
+                u16(nameBytes.length), u16(0)
+            );
+            var headBytes = new Uint8Array(head);
+            parts.push(headBytes, nameBytes, data);
+            central.push({ name: nameBytes, crc: crc, size: data.length, offset: offset });
+            offset += headBytes.length + nameBytes.length + data.length;
+        });
+        var cen = [];
+        central.forEach(function (c) {
+            var b = [].concat(
+                u32(0x02014b50), u16(20), u16(20), u16(0), u16(0), u16(0), u16(0),
+                u32(c.crc), u32(c.size), u32(c.size),
+                u16(c.name.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(c.offset)
+            );
+            cen.push(new Uint8Array(b), c.name);
+        });
+        var cenSize = cen.reduce(function (a, b) { return a + b.length; }, 0);
+        var end = new Uint8Array([].concat(
+            u32(0x06054b50), u16(0), u16(0), u16(central.length), u16(central.length),
+            u32(cenSize), u32(offset), u16(0)
+        ));
+        return new Blob(parts.concat(cen, [end]), { type: 'application/zip' });
+    }
+
+    function toBytes(blob) {
+        return blob.arrayBuffer().then(function (b) { return new Uint8Array(b); });
+    }
+
+    function exportAll() {
+        var status = document.getElementById('status');
+        status.textContent = 'بنجهّز الملف...';
+        var files = [];
+        var manifest = {
+            app: 'نضارتكم',
+            exported_at: new Date().toISOString(),
+            count: records.length,
+            note: 'measured = computed by the app from the pixels, never a label. reported and label are empty: the customer is never asked anything. expert_label is reserved for a specialist. consent.basis is how the photo was kept.',
+            records: []
+        };
+        var chain = Promise.resolve();
+        records.forEach(function (r) {
+            chain = chain.then(function () {
+                var id = r.id;
+                var entry = {
+                    id: id,
+                    captured_at: r.iso,
+                    source: r.source,
+                    label: r.label || '',
+                    consent: r.consent || null,
+                    reported: r.reported || null,
+                    expert_label: r.expert_label === undefined ? null : r.expert_label,
+                    scores: r.scores || null,
+                    conditions: r.conditions || null,
+                    routine: r.routine || null,
+                    regions: r.regions || null,
+                    frames: (r.frames || []).map(function (f) { return { step: f.step, manual: !!f.manual }; })
+                };
+                manifest.records.push(entry);
+                var jobs = [];
+                if (r.image instanceof Blob) {
+                    jobs.push(toBytes(r.image).then(function (b) {
+                        files.push({ name: 'images/' + id + '.jpg', data: b });
+                    }));
+                }
+                (r.frames || []).forEach(function (f) {
+                    if (f.image instanceof Blob) {
+                        jobs.push(toBytes(f.image).then(function (b) {
+                            files.push({ name: 'frames/' + id + '-' + f.step + '.jpg', data: b });
+                        }));
+                    }
+                });
+                return Promise.all(jobs);
+            });
+        });
+        chain.then(function () {
+            files.unshift({
+                name: 'manifest.json',
+                data: new TextEncoder().encode(JSON.stringify(manifest, null, 2))
+            });
+            var blob = makeZip(files);
+            var a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'nadartkom-scans-' + Date.now() + '.zip';
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+            status.textContent = 'العدد: ' + records.length + ' · الملف جاهز';
+        }).catch(function (e) {
+            status.textContent = 'حصل خطأ في التصدير: ' + (e && e.message ? e.message : e);
+        });
+    }
+
+    function unlock() {
+        unlocked = true;
+        document.getElementById('gate').className = 'card hide';
+        document.getElementById('panel').className = '';
+        readAll().then(function (all) {
+            records = all;
+            render();
+        }).catch(function (e) {
+            document.getElementById('list').innerHTML = '<p class="note">تعذّر قراءة المسوحات: ' + (e && e.message ? e.message : e) + '</p>';
+        });
+    }
+
+    document.getElementById('enter').addEventListener('click', function () {
+        var v = document.getElementById('pw').value;
+        var err = document.getElementById('err');
+        err.textContent = '';
+        sha256(v).then(function (h) {
+            if (h === PASS_HASH) unlock();
+            else err.textContent = 'كلمة المرور غلط.';
+        });
+    });
+    document.getElementById('pw').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') document.getElementById('enter').click();
+    });
+    document.getElementById('reload').addEventListener('click', function () {
+        if (!unlocked) return;
+        readAll().then(function (all) { records = all; render(); });
+    });
+    document.getElementById('export').addEventListener('click', function () {
+        if (!unlocked || !records.length) return;
+        exportAll();
+    });
+})();
+</script>
+</body>
+</html>
