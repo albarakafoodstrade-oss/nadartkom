@@ -78,6 +78,9 @@ html, body {
 }
 
 .nz-screen { display: block; }
+/* NZ_QA_PASS: the bottom bar is fixed, so the page keeps its height in clear */
+.nz-home { padding-bottom: calc(240px + env(safe-area-inset-bottom, 0px)); }
+.nz-result { padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
 
 h1, h2, h3 { margin: 0; font-weight: 600; }
 
@@ -300,7 +303,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
     margin: 8px 0 0;
     border-radius: var(--radius);
     overflow: hidden;
-    background: #f4f1ec;
+    background: transparent;
 }
 .nz-canvas { display: block; width: 100%; height: auto; }
 
@@ -397,9 +400,9 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 /* ---------- quiet WhatsApp float ---------- */
 
 .nz-wa {
-    position: fixed;
-    left: 18px;
-    z-index: 19;
+    position: static;
+    margin: 20px auto 6px;
+    z-index: 1;
     width: 44px;
     height: 44px;
     border-radius: 50%;
@@ -412,8 +415,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
     text-decoration: none;
     box-shadow: 0 2px 10px rgba(16, 16, 16, 0.05);
 }
-.nz-wa-home { bottom: calc(172px + env(safe-area-inset-bottom, 0px)); }
-.nz-wa-result { bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
+.nz-wa-home, .nz-wa-result { margin-inline: auto; }
 .nz-wa svg { display: block; }
 
 /* ---------- product band ---------- */
@@ -496,6 +498,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 /* ---------- live camera ---------- */
 
 .nz-live { padding-top: 0; }
+.nz-live .nz-stephead { padding-top: 46px; }
 
 .nz-stephead {
     position: sticky;
@@ -537,8 +540,8 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 
 .nz-close {
     position: absolute;
-    top: 58px;
-    left: 22px;
+    top: 94px;
+    inset-inline-start: 22px;
     z-index: 12;
     background: rgba(251, 246, 234, 0.94);
     border: 0;
@@ -1662,8 +1665,9 @@ else start();
         var dpr = Math.min(2, window.devicePixelRatio || 1);
         canvas.width = Math.round(cssW * dpr);
         canvas.height = Math.round(cssH * dpr);
-        canvas.style.width = '100%';
-        canvas.style.height = 'auto';
+        /* the box hugs the photo exactly, so no band can show around it */
+        canvas.style.width = cssW + 'px';
+        canvas.style.height = cssH + 'px';
         var ctx = canvas.getContext('2d');
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         var k = cssW / src.width;
@@ -1681,6 +1685,7 @@ else start();
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
 
+        var placed = [];
         regions.forEach(function (region, idx) {
             var x = region.rect.x * k;
             var y = region.rect.y * k;
@@ -1696,8 +1701,25 @@ else start();
             ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
             ctx.restore();
 
+            /* alternate the corner the number sits on, then nudge it off any
+               number already placed, so the ten badges never collide */
+            var top = (idx % 2 === 0);
             var bx = Math.min(cssW - r - 1, Math.max(r + 1, x + w));
-            var by = Math.min(cssH - r - 1, Math.max(r + 1, y));
+            var by = top ? Math.min(cssH - r - 1, Math.max(r + 1, y))
+                         : Math.min(cssH - r - 1, Math.max(r + 1, y + h));
+            placed.push({ x: bx, y: by });
+            for (var guard = 0; guard < 40; guard++) {
+                var clash = null;
+                for (var q = 0; q < placed.length - 1; q++) {
+                    if (Math.abs(placed[q].x - bx) < r * 2 + 2 && Math.abs(placed[q].y - by) < r * 2 + 2) { clash = placed[q]; break; }
+                }
+                if (!clash) break;
+                by = by + (top ? -1 : 1) * (r * 2 + 3);
+                if (by < r + 1) by = clash.y + r * 2 + 3;
+                if (by > cssH - r - 1) by = clash.y - r * 2 - 3;
+                by = Math.min(cssH - r - 1, Math.max(r + 1, by));
+            }
+            placed[placed.length - 1] = { x: bx, y: by };
             ctx.beginPath();
             ctx.arc(bx, by, r, 0, Math.PI * 2);
             ctx.fillStyle = ACCENT;
@@ -2217,8 +2239,8 @@ else start();
 
         if (step === 'frontal') {
             if (Math.abs(cx - 0.5) > 0.10) return bad(cx < 0.5 ? 'حرّك وشك ناحية اليمين' : 'حرّك وشك ناحية الشمال');
-            if (yaw > 0.07) return bad('لف وشك شمال شوية');
-            if (yaw < -0.07) return bad('لف وشك يمين شوية');
+            if (yaw > 0.14) return bad('لف وشك شمال شوية');
+            if (yaw < -0.14) return bad('لف وشك يمين شوية');
             if (ear < 0.17) return bad('افتح عينيك');
             return good();
         }
@@ -4495,7 +4517,6 @@ else start();
             '<div class="nz-videobox">' +
             '<video id="nz-video" class="nz-video" playsinline muted autoplay></video>' +
             '<canvas id="nz-over" class="nz-over"></canvas>' +
-            '<div class="nz-big" id="nz-big"><span></span></div>' +
             '<div class="nz-chip nz-hidden" id="nz-chip"></div>' +
             '<div class="nz-arrow nz-hidden" id="nz-arrow">›</div>' +
             '</div>' +
@@ -4678,7 +4699,8 @@ else start();
 
         return '<main class="nz-screen nz-result' + (state._cardsIn ? ' nz-noanim' : '') + '">' +
             '<p class="nz-kicker">النتيجة</p>' +
-            '<div class="nz-photo"><canvas class="nz-canvas"></canvas>' + overlay + '</div>' +
+            (state.faceFound === null && !state.busy ? '' :
+                '<div class="nz-photo"><canvas class="nz-canvas"></canvas>' + overlay + '</div>') +
             failure + rows + waFloat('result') +
             '<div class="nz-actions">' +
             '<button type="button" class="nz-btn nz-primary" data-act="home">فحص جديد</button>' +
