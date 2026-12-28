@@ -4192,7 +4192,10 @@ else start();
     /* one random id per device, so scans from this phone can be compared with
        each other and nothing else */
     async function deviceId() {
-        var db = await dbOpen();
+        var db = null;
+        /* a browser without a usable IndexedDB still gets a scan: fall back to
+           a throwaway id instead of losing the whole save */
+        try { db = await dbOpen(); } catch (e) { return Storage.remote.uuid(); }
         var got = await new Promise(function (resolve) {
             try {
                 var t = db.transaction('meta', 'readonly');
@@ -4287,8 +4290,14 @@ else start();
 
     var Storage = {
         save: async function (rec) {
+            /* The device copy and the server copy are independent: a browser
+               that refuses or stalls IndexedDB (an in-app WebView, private
+               mode, a full disk) must not stop the scan reaching the server.
+               Each local step is best-effort and never throws past here. */
             rec.sync = 'local';
-            await Storage.local.save(rec);
+            var localOk = true;
+            try { await Storage.local.save(rec); }
+            catch (e) { localOk = false; }
             if (syncOn()) {
                 try {
                     var res = await Storage.remote.save(rec);
@@ -4297,13 +4306,15 @@ else start();
                     rec.remote_path = res.path;
                     rec.remote_bytes = res.bytes;
                     state.lastRemote = res;
-                    await Storage.local.markSynced(rec.id);
+                    if (localOk) {
+                        try { await Storage.local.markSynced(rec.id); } catch (e2) {}
+                    }
                 } catch (e) {
                     rec.sync = 'pending';
                     state.syncMsg = 'مترفعش للسيرفر، محفوظ على الجهاز.';
                 }
             }
-            await prune();
+            try { await prune(); } catch (e3) {}
             return rec;
         },
 
@@ -4377,7 +4388,8 @@ else start();
                 var id = rec.remote_id || Storage.remote.uuid();
                 if (!rec.remote_id) {
                     rec.remote_id = id;
-                    await Storage.local.patch(rec.id, { remote_id: id });
+                    /* best effort: a broken device store must not block the upload */
+                    try { await Storage.local.patch(rec.id, { remote_id: id }); } catch (e0) {}
                 }
                 var name = id + '.' + extFor(rec.image_mime);
 
@@ -4392,11 +4404,13 @@ else start();
                     try { info = await up.json(); } catch (e) { info = null; }
                     rec.remote_path = (info && info.Key) || (SYNC.bucket + '/' + name);
                     rec.remote_bytes = rec.image.size;
-                    await Storage.local.patch(rec.id, {
-                        remote_id: id,
-                        remote_path: rec.remote_path,
-                        remote_bytes: rec.remote_bytes
-                    });
+                    try {
+                        await Storage.local.patch(rec.id, {
+                            remote_id: id,
+                            remote_path: rec.remote_path,
+                            remote_bytes: rec.remote_bytes
+                        });
+                    } catch (e1) {}
                 }
 
                 var sc = rec.scores || null;
