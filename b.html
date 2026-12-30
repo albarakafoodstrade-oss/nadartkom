@@ -924,6 +924,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .nz-hero-cap svg { width: 15px; height: 15px; flex: 0 0 auto; }
 
 .nz-strip {
+    flex: none;
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 6px;
@@ -4742,7 +4743,8 @@ else start();
             '<ellipse cx="100" cy="72" rx="15" ry="18" fill="' + paper + '" stroke="' + deep + '" stroke-width="1.8"/>' +
             '<circle cx="94" cy="69" r="1.8" fill="' + ink + '"/><circle cx="106" cy="69" r="1.8" fill="' + ink + '"/>' +
             '<path d="M96 80q4 2.8 8 0" fill="none" stroke="' + deep + '" stroke-width="1.8" stroke-linecap="round"/>' +
-            '<path d="M80 118q7-13 20-13t20 13" fill="none" stroke="' + deep + '" stroke-width="2" stroke-linecap="round"/>' +
+            '<path d="M93 90v10M107 90v10" stroke="' + deep + '" stroke-width="2" stroke-linecap="round"/>' +
+            '<path d="M84 118q8-11 16-11t16 11" fill="none" stroke="' + deep + '" stroke-width="2" stroke-linecap="round"/>' +
             '<circle cx="152" cy="112" r="15" fill="' + deep + '"/>' +
             '<path d="M145 112l5 5 10-11" fill="none" stroke="#fffaf0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>' +
             '</svg>';
