@@ -907,6 +907,44 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 }
 
 
+/* ---------- home guide: four illustrated tips ---------- */
+.nz-title-ai { color: var(--gold-deep); }
+
+.nz-guide { margin: 4px 0 0; }
+.nz-guide-head { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
+.nz-guide-head::after {
+    content: ''; flex: 1; height: 1px; background: var(--line);
+}
+.nz-guide-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--gold-deep); letter-spacing: .2px; }
+
+.nz-guide-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.nz-gcard {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 8px 8px 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+}
+
+.nz-gcard svg { display: block; width: 100%; height: auto; }
+
+.nz-glabel {
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.45;
+    color: var(--ink-soft);
+    text-align: center;
+    text-wrap: balance;
+}
+
 /* ---------- language chip ---------- */
 .nz-lang {
     position: fixed;
@@ -4625,7 +4663,7 @@ else start();
     function serviceBlock() {
         return '<section class="nz-svc">' +
             '<h2 class="nz-svc-title">عن الخدمة</h2>' +
-            '<p class="nz-svc-lead">صورة واحدة واضحة، وإضاءة كويسة هي أهم حاجة.</p>' +
+            '<p class="nz-svc-lead">اللي بنقيسه في القراءة:</p>' +
             '<ul class="nz-svc-list">' +
             '<li>حالة البشرة: الجفاف، الزيوت، الحبوب، البقع، والمسام.</li>' +
             '<li>حالة الشعر وفروة الرأس: التقصف، التساقط، والترطيب.</li>' +
@@ -4694,6 +4732,82 @@ else start();
             '</div>';
     }
 
+    /* ---------- home guide ----------
+       Four flat illustrations in the brand palette, drawn inline so they stay
+       sharp at any density and need no extra request. They sit above the
+       primary button so the reader knows what makes a readable photo before
+       the camera opens. */
+    function guideArt(kind) {
+        var ink = '#17140f', gold = '#a8853f', deep = '#8a6a2a', soft = '#f4e8cd', paper = '#fffdf7';
+        var faceLeft = '<ellipse cx="30" cy="33" rx="14" ry="17" fill="' + paper + '" stroke="' + deep + '" stroke-width="2"/>' +
+            '<circle cx="25" cy="30" r="1.6" fill="' + ink + '"/><circle cx="35" cy="30" r="1.6" fill="' + ink + '"/>' +
+            '<path d="M26.5 40q3.5 2.4 7 0" fill="none" stroke="' + deep + '" stroke-width="1.8" stroke-linecap="round"/>';
+        var svgOpen = '<svg viewBox="0 0 100 64" role="img" aria-hidden="true">';
+
+        if (kind === 'light') {
+            /* sun with rays at the upper right, three soft beams on the face */
+            var rays = '';
+            for (var a = 0; a < 8; a++) {
+                var ang = a * Math.PI / 4;
+                var x1 = 79 + Math.cos(ang) * 10.5, y1 = 17 + Math.sin(ang) * 10.5;
+                var x2 = 79 + Math.cos(ang) * 14, y2 = 17 + Math.sin(ang) * 14;
+                rays += '<path d="M' + x1.toFixed(1) + ' ' + y1.toFixed(1) + 'L' + x2.toFixed(1) + ' ' + y2.toFixed(1) + '" stroke="' + gold + '" stroke-width="1.6" stroke-linecap="round"/>';
+            }
+            return svgOpen +
+                '<path d="M60 26 44 33M64 34 46 39M56 17 41 25" stroke="' + gold + '" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="3 4"/>' +
+                faceLeft +
+                '<circle cx="79" cy="17" r="7" fill="' + soft + '" stroke="' + deep + '" stroke-width="2"/>' +
+                rays +
+                '</svg>';
+        }
+        if (kind === 'straight') {
+            /* corner marks of the frame, face centred and level */
+            return svgOpen +
+                '<path d="M18 8h-6v6M82 8h6v6M18 56h-6v-6M82 56h6v-6" fill="none" stroke="' + gold + '" stroke-width="2" stroke-linecap="round"/>' +
+                '<path d="M22 30h6M72 30h6" stroke="' + gold + '" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="3 4"/>' +
+                '<ellipse cx="50" cy="32" rx="14" ry="17" fill="' + paper + '" stroke="' + deep + '" stroke-width="2"/>' +
+                '<circle cx="45" cy="29" r="1.6" fill="' + ink + '"/><circle cx="55" cy="29" r="1.6" fill="' + ink + '"/>' +
+                '<path d="M46.5 39q3.5 2.4 7 0" fill="none" stroke="' + deep + '" stroke-width="1.8" stroke-linecap="round"/>' +
+                '</svg>';
+        }
+        if (kind === 'noglass') {
+            /* glasses set aside, struck through, face clear */
+            return svgOpen +
+                faceLeft +
+                '<path d="M55 19 86 41" stroke="' + paper + '" stroke-width="7" stroke-linecap="round"/>' +
+                '<circle cx="63" cy="30" r="6" fill="none" stroke="' + ink + '" stroke-width="1.8"/>' +
+                '<circle cx="77" cy="30" r="6" fill="none" stroke="' + ink + '" stroke-width="1.8"/>' +
+                '<path d="M69 30h2M57 30h-3M83 30h3" stroke="' + ink + '" stroke-width="1.8" stroke-linecap="round"/>' +
+                '<path d="M55 19 86 41" stroke="' + ink + '" stroke-width="2.2" stroke-linecap="round"/>' +
+                '</svg>';
+        }
+        /* hair: gathered up in a bun, face clear of it */
+        return svgOpen +
+            '<path d="M13 44C13 15 47 15 47 44" fill="' + soft + '" stroke="' + deep + '" stroke-width="2"/>' +
+            '<circle cx="30" cy="12" r="6.5" fill="' + soft + '" stroke="' + deep + '" stroke-width="2"/>' +
+            '<ellipse cx="30" cy="35" rx="12.5" ry="15" fill="' + paper + '" stroke="' + deep + '" stroke-width="1.8"/>' +
+            '<circle cx="25.5" cy="32" r="1.6" fill="' + ink + '"/><circle cx="34.5" cy="32" r="1.6" fill="' + ink + '"/>' +
+            '<path d="M27 42q3 2.2 6 0" fill="none" stroke="' + deep + '" stroke-width="1.8" stroke-linecap="round"/>' +
+            '</svg>';
+    }
+
+    function guideBlock() {
+        var cards = [
+            ['light', 'نور طبيعي'],
+            ['straight', 'وشك قصاد الكاميرا'],
+            ['noglass', 'من غير نضارة'],
+            ['hair', 'الشعر بعيد عن الوش']
+        ];
+        return '<section class="nz-guide" aria-label="قبل ما تصوّر">' +
+            '<div class="nz-guide-head"><h2 class="nz-guide-title">قبل ما تصوّر</h2></div>' +
+            '<div class="nz-guide-grid">' +
+            cards.map(function (c) {
+                return '<div class="nz-gcard">' + guideArt(c[0]) +
+                    '<span class="nz-glabel">' + c[1] + '</span></div>';
+            }).join('') +
+            '</div></section>';
+    }
+
     function homeView() {
         var errBlock = state.model === 'error'
             ? '<div class="nz-error"><strong>الكاشف مش اشتغل على المتصفح ده.</strong>' +
@@ -4710,15 +4824,15 @@ else start();
             (LOGO_IMG
                 ? '<img class="nz-logo" src="' + LOGO_IMG + '" alt="' + APP_NAME + '">'
                 : '<p class="nz-kicker">' + APP_NAME + '</p>') +
-            '<h1 class="nz-title nz-title-sm">تحليل البشرة والشعر بالذكاء الاصطناعي</h1>' +
+            '<h1 class="nz-title nz-title-sm">تحليل البشرة والشعر<br><span class="nz-title-ai">بالذكاء الاصطناعي</span></h1>' +
             '<p class="nz-lede">تحليل هادي للبشرة من صورة واحدة، والمؤشرات بتتحسب من الصورة نفسها.</p>' +
+            guideBlock() +
             serviceBlock() +
             aboutBlock() +
             '<button type="button" class="nz-linkbtn" data-act="live">أو اعمل المسح الكامل بالكاميرا (٦ لقطات)</button>' +
             errBlock + foot +
             waFloat('home') +
             '<div class="nz-actions">' +
-            '<p class="nz-lightnote">صورة واحدة واضحة في نور طبيعي، والنتيجة في ثواني.</p>' +
             '<button type="button" class="nz-btn nz-primary" data-act="shot">صوّر صورة وشك</button>' +
             '<button type="button" class="nz-btn nz-quiet" data-act="gallery">ارفع صورة من المعرض</button>' +
             '</div></main>';
