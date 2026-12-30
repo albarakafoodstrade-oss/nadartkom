@@ -982,6 +982,26 @@ html[dir="ltr"] .nz-row .nz-num { text-align: left; }
     color: var(--muted);
     text-align: center;
 }
+
+/* ---------- photo-first home ---------- */
+.nz-linkbtn {
+    display: block;
+    width: 100%;
+    margin: 18px 0 0;
+    padding: 14px 12px;
+    background: none;
+    border: 1px dashed var(--line);
+    border-radius: 14px;
+    font-family: inherit;
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--gold-deep);
+    cursor: pointer;
+    text-align: center;
+}
+.nz-hairshot { margin: 16px 0 0; }
+.nz-btn-sm { padding: 14px 16px; font-size: 15.5px; border-radius: 12px; }
+.nz-hairerr { margin: 10px 0 0; font-size: 13px; line-height: 1.65; color: #9c3d2e; }
 </style>
 </head>
 <body>
@@ -1242,8 +1262,26 @@ else start();
         guide: '',
         guideKind: '',
         stable: 0,
-        flash: ''
+        flash: '',
+        scalpBusy: false,
+        scalpError: ''
     };
+
+    /* ---------- measurement ----------
+       The ads are real money, so the funnel has to be a number next time
+       instead of a guess: each step of the photo path leaves an event. */
+    function track(name, params) {
+        try {
+            if (typeof gtag !== 'function') return;
+            var p = { send_to: 'G-SJ98XGY703' };
+            if (params) {
+                for (var k in params) {
+                    if (Object.prototype.hasOwnProperty.call(params, k)) p[k] = params[k];
+                }
+            }
+            gtag('event', name, p);
+        } catch (e) {}
+    }
 
     function el(html) {
         var d = document.createElement('div');
@@ -2595,6 +2633,7 @@ else start();
         state.screen = 'result';
         state.source = 'live';
         state.compare = null;
+        track('result_shown', { source: 'live' });
         try {
             var prev = await previousScan();
             if (prev && base.conditions) state.compare = compareScans(prev, base.conditions);
@@ -3425,6 +3464,7 @@ else start();
 
     async function run(input, opts) {
         opts = opts || {};
+        var t0 = (window.performance ? performance.now() : Date.now());
         state.screen = 'result';
         state.busy = true;
         state.failure = '';
@@ -3456,6 +3496,7 @@ else start();
             if (!hit) {
                 state.faceFound = false;
                 state.failure = 'مفيش وش واضح في الصورة. جرّب صورة الوش فيها واضح وفي النص.';
+                track('scan_failed', { reason: 'no_face', source: state.source });
                 render();
                 var empty = document.querySelector('.nz-canvas');
                 if (empty) draw(empty, work, [], []);
@@ -3494,6 +3535,7 @@ else start();
             state.work = work;
             state.pts = hit.pts;
             render();
+            track('result_shown', { source: state.source, ms: Math.round((window.performance ? performance.now() : Date.now()) - t0) });
 
             var src = await inputBytes(input);
             await keepScan({
@@ -3636,6 +3678,7 @@ else start();
             state.camError = window.isSecureContext
                 ? 'المتصفح ده مش بيدعم الكاميرا المباشرة. ارفع صورة من المعرض.'
                 : 'الكاميرا المباشرة بتشتغل على رابط https بس. ارفع صورة من المعرض.';
+            track('camera_error', { reason: 'no_media_devices' });
             render();
             return;
         }
@@ -3652,6 +3695,7 @@ else start();
         } catch (e) {
             state.camState = 'denied';
             state.camError = camMessage(e);
+            track('camera_error', { reason: (e && e.name) || 'unknown' });
             render();
             return;
         }
@@ -4118,7 +4162,7 @@ else start();
     var DB_VER = 2;
     var STORE = 'scans';
     var CAP = 300;
-    var APP_VERSION = '0.5.0';
+    var APP_VERSION = '0.6.0';
 
     var dbPromise = null;
 
@@ -4562,7 +4606,8 @@ else start();
     function inputs() {
         var hide = 'position:absolute;top:0;left:0;width:1px;height:1px;opacity:0;overflow:hidden;clip-path:inset(50%);border:0;padding:0;margin:0;';
         return '<input type="file" accept="image/*" id="nz-gal" aria-hidden="true" tabindex="-1" style="' + hide + '">' +
-            '<input type="file" accept="image/*" capture="user" id="nz-cam" aria-hidden="true" tabindex="-1" style="' + hide + '">';
+            '<input type="file" accept="image/*" capture="user" id="nz-cam" aria-hidden="true" tabindex="-1" style="' + hide + '">' +
+            '<input type="file" accept="image/*" capture="environment" id="nz-scalp" aria-hidden="true" tabindex="-1" style="' + hide + '">';
     }
 
     /* the product band: the promo card, cropped to the bottle so no small
@@ -4610,7 +4655,7 @@ else start();
     function aboutBlock() {
         var rows = [
             'نضارتكم بيحلل بشرتك وشعرك من صور، من غير أي أجهزة.',
-            'بتصوّر ست لقطات قصيرة، والتطبيق بيقولك في كل لقطة تعمل إيه.',
+            'بتصوّر صورة واحدة للوش، والمسح الكامل ست لقطات لو حبيت دقة أكتر.',
             'بيقيس عشر مناطق في الوش: الجبهة، خط الشعر، حول العينين، الأنف، الخدين، الذقن والفك.',
             'وبيقرأ ثمانية مؤشرات: حبوب، تصبغات، هالات، خطوط، مسام، دهنية، احمرار، وانتظام اللون، وكمان كثافة الشعر وفروة الراس.',
             'الأرقام دي مؤشرات تجميلية مقاسة من الصورة، مش تشخيص طبي.',
@@ -4667,14 +4712,14 @@ else start();
                 : '<p class="nz-kicker">' + APP_NAME + '</p>') +
             '<h1 class="nz-title nz-title-sm">تحليل البشرة والشعر بالذكاء الاصطناعي</h1>' +
             '<p class="nz-lede">تحليل هادي للبشرة من صورة واحدة، والمؤشرات بتتحسب من الصورة نفسها.</p>' +
-            inAppNote() +
             serviceBlock() +
             aboutBlock() +
+            '<button type="button" class="nz-linkbtn" data-act="live">أو اعمل المسح الكامل بالكاميرا (٦ لقطات)</button>' +
             errBlock + foot +
             waFloat('home') +
             '<div class="nz-actions">' +
-            '<p class="nz-lightnote">القراءة محتاجة صورة واضحة وإضاءة كويسة. الصورة في مكان ضلمة بتطلع قراءة أضعف.</p>' +
-            '<button type="button" class="nz-btn nz-primary" data-act="live">اضغط هنا لتحليل البشرة</button>' +
+            '<p class="nz-lightnote">صورة واحدة واضحة في نور طبيعي، والنتيجة في ثواني.</p>' +
+            '<button type="button" class="nz-btn nz-primary" data-act="shot">صوّر صورة وشك</button>' +
             '<button type="button" class="nz-btn nz-quiet" data-act="gallery">ارفع صورة من المعرض</button>' +
             '</div></main>';
     }
@@ -4803,9 +4848,16 @@ else start();
         }).join('');
         var note = h.read
             ? 'القراءة دي من لقطة الشعر وفروة الراس، ومش داخلة في مؤشر الوش.'
-            : 'القراءة دي محتاجة لقطة الشعر وفروة الراس في آخر المسح. المسح الحالي مش فيها، فالأرقام دي غير مقروءة.';
+            : 'الشعر بيتقرا من صورة تانية. صوّر الفرق أو قمة الراس في نور كويس.';
+        var shot = h.read ? '' :
+            '<div class="nz-hairshot">' +
+            (state.scalpBusy
+                ? '<div class="nz-loading nz-loading-static"><span class="nz-spinner"></span>بنقرا الشعر...</div>'
+                : '<button type="button" class="nz-btn nz-primary nz-btn-sm" data-act="scalp">صوّر شعرك وفروة راسك</button>') +
+            (state.scalpError ? '<p class="nz-hairerr">' + esc(state.scalpError) + '</p>' : '') +
+            '</div>';
         return '<section class="nz-card nz-haircard"><h2 class="nz-h2">الشعر وفروة الراس</h2>' +
-            '<ul class="nz-list nz-conds">' + rows + '</ul>' +
+            '<ul class="nz-list nz-conds">' + rows + '</ul>' + shot +
             '<p class="nz-note nz-foot">' + note + '</p></section>';
     }
 
@@ -4949,6 +5001,7 @@ else start();
 
         root.querySelector('#nz-gal').addEventListener('change', onPick);
         root.querySelector('#nz-cam').addEventListener('change', onPick);
+        root.querySelector('#nz-scalp').addEventListener('change', onScalpPick);
 
         paintResult();
         if (state.screen === 'result' && state.faceFound === true && state.scores && !state.busy) {
@@ -4960,8 +5013,10 @@ else start();
         root.querySelectorAll('[data-act]').forEach(function (b) {
             b.addEventListener('click', function () {
                 var act = b.getAttribute('data-act');
-                if (act === 'live') openLive();
-                else if (act === 'gallery') root.querySelector('#nz-gal').click();
+                if (act === 'shot') { track('scan_started', { method: 'camera' }); root.querySelector('#nz-cam').click(); }
+                else if (act === 'gallery') { track('scan_started', { method: 'gallery' }); root.querySelector('#nz-gal').click(); }
+                else if (act === 'scalp') { track('scan_started', { method: 'hair' }); root.querySelector('#nz-scalp').click(); }
+                else if (act === 'live') { track('scan_started', { method: 'live' }); openLive(); }
                 else if (act === 'camfallback') root.querySelector('#nz-cam').click();
                 else if (act === 'camretry') openLive();
                 else if (act === 'redo') redoStep();
@@ -4976,10 +5031,48 @@ else start();
 
     function onPick(e) {
         var file = e.target.files && e.target.files[0];
+        var fromCamera = e.target.id === 'nz-cam';
         e.target.value = '';
         if (!file) return;
+        track('photo_chosen', { source: fromCamera ? 'camera' : 'gallery' });
         stopCamera();
-        run(file, { source: 'upload' });
+        run(file, { source: fromCamera ? 'camera' : 'gallery' });
+    }
+
+    /* the hair reading needs one photo of its own, taken from the result
+       screen, so the face photo stays the only required tap on the way in */
+    async function onScalpPick(e) {
+        var file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        track('photo_chosen', { source: 'hair' });
+        state.scalpBusy = true;
+        state.scalpError = '';
+        render();
+        var t0 = (window.performance ? performance.now() : Date.now());
+        try {
+            if (state.model !== 'ready') await (modelPromise || loadModel());
+            var work = await prepare(file);
+            var hit = await Promise.race([
+                detectFace(work, true),
+                new Promise(function (r) { setTimeout(function () { r(null); }, 6000); })
+            ]);
+            var res = analyseScalp({ work: work, pts: hit ? hit.pts : null, box: hit ? hit.box : null });
+            if (res && res.read) {
+                if (!state.scores) state.scores = {};
+                state.scores.scalp = res;
+                state.scalpError = '';
+                track('result_shown', { source: 'hair', ms: Math.round((window.performance ? performance.now() : Date.now()) - t0) });
+            } else {
+                state.scalpError = 'مش قادرين نقرا الشعر في الصورة دي. جرّب لقطة أقرب للفرق أو قمة الراس في نور كويس.';
+                track('scan_failed', { reason: 'hair_unreadable' });
+            }
+        } catch (err) {
+            state.scalpError = 'الصورة مش اتقرت. جرّب لقطة تانية.';
+            track('scan_failed', { reason: 'hair_error' });
+        }
+        state.scalpBusy = false;
+        render();
     }
 
     window.addEventListener('pagehide', stopCamera);
